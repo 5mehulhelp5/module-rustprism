@@ -65,7 +65,6 @@ class WorkListTest extends TestCase
         $row = $this->table->row('wysiwyg/b.png', 'avif');
         $this->assertSame('new', $row['state']);
         $this->assertSame(hash('sha256', 'wysiwyg/b.png'), $row['path_hash']);
-        $this->assertSame(64, strlen(WorkList::hash('wysiwyg/b.png')));
     }
 
     public function testFormatsCanBeNamedAndUnknownOnesAreIgnored(): void

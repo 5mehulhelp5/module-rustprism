@@ -125,12 +125,16 @@ class TagScannerTest extends TestCase
     {
         $alphabet = ['<', '>', '/', '"', "'", '=', '-', '!', ' ', "\n", 'img', 'script', 'picture', 'template', 'a', '?',
             'style', 'src', '<!--', '-->', '</', "\0", "\xff", 'é'];
-        mt_srand(20240229);
+        $seed = 20240229;
+        $next = static function (int $below) use (&$seed): int {
+            $seed = ($seed * 1103515245 + 12345) % 2147483648;
+            return intdiv($seed, 65536) % $below;
+        };
         $scanner = new TagScanner();
         for ($n = 0; $n < 400; $n++) {
             $html = '';
-            for ($k = mt_rand(1, 120); $k > 0; $k--) {
-                $html .= $alphabet[mt_rand(0, count($alphabet) - 1)];
+            for ($k = 1 + $next(120); $k > 0; $k--) {
+                $html .= $alphabet[$next(count($alphabet))];
             }
             $last = -1;
             foreach ($scanner->scan($html, ['img', 'picture', 'a']) as $tag) {

@@ -65,7 +65,7 @@ class Converter
      * `status` is `stopped`, with a `reason`, when the program could not be started or refused the
      * whole list: no row was changed then and trying more rows now makes no sense.
      *
-     * @param list<array<string, mixed>> $rows rows of the work list in the state `new`
+     * @param list<array<string,mixed>> $rows rows of the work list in the state `new`
      * @param float|null $limit seconds the program may take; null for its own limit
      * @return array{status:string, reason?:string, done:int, skipped:int, failed:int, missing:int,
      *     bytes_in:int, bytes_out:int, seconds:float}
@@ -112,8 +112,8 @@ class Converter
         $counts['seconds'] = (float) $answer['seconds'];
         if (!$answer['started'] || $answer['exit'] === 2) {
             $why = trim((string) $answer['stderr']);
-            return ['status' => 'stopped', 'reason' => $answer['started'] ? 'the program refused the job list: ' . $why : $why]
-                + $counts;
+            $reason = $answer['started'] ? 'the program refused the job list: ' . $why : $why;
+            return ['status' => 'stopped', 'reason' => $reason] + $counts;
         }
         $results = $answer['exit'] === 0 ? $this->results((string) $answer['stdout'], $jobs) : null;
         foreach ($asked as $n => $row) {
@@ -133,7 +133,7 @@ class Converter
      * The program's results when there is exactly one for every job, in order; null otherwise.
      *
      * @param string $stdout
-     * @param list<array<string, mixed>> $jobs
+     * @param list<array<string,mixed>> $jobs
      * @return list<array<string, mixed>>|null
      */
     private function results(string $stdout, array $jobs): ?array
@@ -155,8 +155,8 @@ class Converter
     /**
      * Writes one result of the program into its row.
      *
-     * @param array<string, mixed> $row
-     * @param array<string, mixed> $result
+     * @param array<string,mixed> $row
+     * @param array<string,mixed> $result
      * @param int $now
      * @return string `done`, `skipped` or `failed`
      */
@@ -198,7 +198,7 @@ class Converter
     /**
      * Counts a failed try; the third makes the row `failed`.
      *
-     * @param array<string, mixed> $row
+     * @param array<string,mixed> $row
      * @param string $reason
      * @param int $now
      * @return string `failed`
@@ -217,9 +217,9 @@ class Converter
     }
 
     /**
-     * An original that is gone: its row is marked when a copy of it may be on disk, and removed otherwise.
+     * Marks the row of an original that is gone when a copy of it may be on disk, and removes it otherwise.
      *
-     * @param array<string, mixed> $row
+     * @param array<string,mixed> $row
      * @param int $now
      * @return void
      */
@@ -240,7 +240,7 @@ class Converter
     /**
      * Since when a copy file of the row is on disk that pages no longer name; 0 when there is no file.
      *
-     * @param array<string, mixed> $row
+     * @param array<string,mixed> $row
      * @param int $now
      * @return int
      */
@@ -259,7 +259,7 @@ class Converter
     /**
      * The columns that say which original a decision was made for.
      *
-     * @param array<string, mixed> $row with the original's size and time as they are now
+     * @param array<string,mixed> $row with the original's size and time as they are now
      * @param int $now
      * @return array<string, int>
      */

@@ -48,10 +48,31 @@ class Convert extends Command
     {
         $this->setName('rustprism:convert')
             ->setDescription('Make the AVIF and WebP copies that are waiting in the rustprism work list')
-            ->addOption(self::OPTION_ALL, null, InputOption::VALUE_NONE, 'First add every picture of the configured media folders')
-            ->addOption(self::OPTION_PATH, null, InputOption::VALUE_REQUIRED, 'First add the pictures of this folder or file under the media directory')
-            ->addOption(self::OPTION_BUDGET, null, InputOption::VALUE_REQUIRED, 'Seconds to work; 0 for until the list is done', '0')
-            ->addOption(self::OPTION_FORMAT, null, InputOption::VALUE_REQUIRED, 'Only this format: ' . implode(' or ', Settings::FORMATS));
+            ->addOption(
+                self::OPTION_ALL,
+                null,
+                InputOption::VALUE_NONE,
+                'First add every picture of the configured media folders'
+            )
+            ->addOption(
+                self::OPTION_PATH,
+                null,
+                InputOption::VALUE_REQUIRED,
+                'First add the pictures of this folder or file under the media directory'
+            )
+            ->addOption(
+                self::OPTION_BUDGET,
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Seconds to work; 0 for until the list is done',
+                '0'
+            )
+            ->addOption(
+                self::OPTION_FORMAT,
+                null,
+                InputOption::VALUE_REQUIRED,
+                'Only this format: ' . implode(' or ', Settings::FORMATS)
+            );
         parent::configure();
     }
 
@@ -85,9 +106,8 @@ class Convert extends Command
                 $found['full'] ? '; the work list is full (' . Settings::XML_PATH_ROW_CAP . ')' : ''
             ));
         }
-        $verbose = $output->isVerbose();
-        $result = $this->run->execute((float) $budget, $formats, static function (array $totals) use ($output, $verbose): void {
-            if ($verbose) {
+        $progress = static function (array $totals) use ($output): void {
+            if ($output->isVerbose()) {
                 $output->writeln(sprintf(
                     '... %d converted, %d skipped, %d failed',
                     $totals['done'],
@@ -95,7 +115,8 @@ class Convert extends Command
                     $totals['failed']
                 ));
             }
-        });
+        };
+        $result = $this->run->execute((float) $budget, $formats, $progress);
         $output->writeln($this->report->summary($result));
         return $result['status'] === 'ok' ? Command::SUCCESS : Command::FAILURE;
     }

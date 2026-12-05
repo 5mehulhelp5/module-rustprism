@@ -108,7 +108,8 @@ class ImgRewriter
         $from = 0;
         foreach ($candidates as $picture) {
             $sources = $this->sources($picture, $states, $formats);
-            $this->decisions[] = ['start' => $picture['start'], 'decision' => $sources === '' ? 'not-finished' : 'offered'];
+            $this->decisions[] = ['start' => $picture['start'],
+                'decision' => $sources === '' ? 'not-finished' : 'offered'];
             if ($sources === '') {
                 continue;
             }
@@ -141,7 +142,7 @@ class ImgRewriter
     /**
      * The pictures an image preload of the page names: URLs as written, and media paths.
      *
-     * @param list<array<string, mixed>> $tags
+     * @param list<array<string,mixed>> $tags
      * @return array<string, true>
      */
     private function preloaded(array $tags): array
@@ -149,8 +150,9 @@ class ImgRewriter
         $named = [];
         foreach ($tags as $tag) {
             $attributes = $tag['attributes'];
+            $relations = preg_split('/[ \t\n\r\f]+/', strtolower($attributes['rel'] ?? '')) ?: [];
             if ($tag['name'] !== 'link' || strtolower(trim($attributes['as'] ?? '', self::SPACE)) !== 'image'
-                || !in_array('preload', preg_split('/[ \t\n\r\f]+/', strtolower($attributes['rel'] ?? '')) ?: [], true)) {
+                || !in_array('preload', $relations, true)) {
                 continue;
             }
             $urls = [trim($attributes['href'] ?? '', self::SPACE)];
@@ -174,8 +176,8 @@ class ImgRewriter
     /**
      * What an `<img>` shows, when it is one whose copies may be offered; otherwise why it is left alone.
      *
-     * @param array<string, mixed> $tag
-     * @param array<string, true> $preloaded
+     * @param array<string,mixed> $tag
+     * @param array<string,true> $preloaded
      * @return array{src:array, srcset:list<array{0:array, 1:string}>|null, sizes:string, needs:list<string>}|string
      */
     private function picture(array $tag, array $preloaded): array|string
@@ -230,8 +232,8 @@ class ImgRewriter
     /**
      * The `<source>` elements for a picture: one per format that is finished for everything it shows.
      *
-     * @param array<string, mixed> $picture
-     * @param array<string, array<string, string>> $states
+     * @param array<string,mixed> $picture
+     * @param array<string,array<string,string>> $states
      * @param list<string> $formats
      * @return string
      */
@@ -252,12 +254,16 @@ class ImgRewriter
                     if (!$done($located, $format)) {
                         continue 2;
                     }
-                    $copies[] = $this->locator->copyUrl($located, $format) . ($descriptor === '' ? '' : ' ' . $descriptor);
+                    $copies[] = $this->locator->copyUrl($located, $format)
+                        . ($descriptor === '' ? '' : ' ' . $descriptor);
                 }
                 $srcset = implode(', ', $copies);
             }
-            $sources .= '<source type="' . Settings::MIME[$format] . '" srcset="'
-                . htmlspecialchars($srcset, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"'
+            if (strpbrk($srcset, '"\'<>&') !== false) {
+                // cannot happen: the locator only answers URLs of plain characters
+                continue;
+            }
+            $sources .= '<source type="' . Settings::MIME[$format] . '" srcset="' . $srcset . '"'
                 . ($picture['sizes'] === '' ? '' : ' sizes="' . $picture['sizes'] . '"') . '>';
         }
         return $sources;
@@ -267,7 +273,7 @@ class ImgRewriter
      * Adds pictures the work list does not know in every format; whatever goes wrong, the page goes on.
      *
      * @param list<string> $paths
-     * @param array<string, array<string, string>> $states
+     * @param array<string,array<string,string>> $states
      * @param list<string> $formats
      * @return void
      */
@@ -288,7 +294,9 @@ class ImgRewriter
         try {
             $this->workList->add($unknown, $formats);
         } catch (\Throwable $e) {
-            $this->logger->warning('Rustprism: pictures of a page could not be added to the work list: ' . $e->getMessage());
+            $this->logger->warning(
+                'Rustprism: pictures of a page could not be added to the work list: ' . $e->getMessage()
+            );
         }
     }
 }

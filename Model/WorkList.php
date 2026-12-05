@@ -43,7 +43,7 @@ class WorkList implements WorkListInterface
      * @param string $path
      * @return string
      */
-    public static function hash(string $path): string
+    private function hash(string $path): string
     {
         return hash('sha256', $path);
     }
@@ -54,7 +54,7 @@ class WorkList implements WorkListInterface
     public function add(array $paths, ?array $formats = null): int
     {
         $formats = $this->known($formats);
-        $paths = array_values(array_unique(array_filter(array_map('strval', $paths), static fn (string $p): bool => $p !== '')));
+        $paths = array_values(array_unique(array_filter(array_map('strval', $paths), 'strlen')));
         if ($paths === [] || $formats === []) {
             return 0;
         }
@@ -65,7 +65,7 @@ class WorkList implements WorkListInterface
                 if ($room !== null && count($rows) >= $room) {
                     break 2;
                 }
-                $rows[] = ['path_hash' => self::hash($path), 'path' => $path, 'format' => $format];
+                $rows[] = ['path_hash' => $this->hash($path), 'path' => $path, 'format' => $format];
             }
         }
         $added = 0;
@@ -87,7 +87,7 @@ class WorkList implements WorkListInterface
         $formats = $this->known($formats);
         $byHash = [];
         foreach ($paths as $path) {
-            $byHash[self::hash((string) $path)] = (string) $path;
+            $byHash[$this->hash((string) $path)] = (string) $path;
         }
         $states = [];
         foreach ($this->resource->states(array_map('strval', array_keys($byHash)), $formats) as $row) {

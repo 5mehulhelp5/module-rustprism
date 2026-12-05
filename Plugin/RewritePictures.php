@@ -91,6 +91,7 @@ class RewritePictures
             return false;
         }
         $cacheControl = $response->getHeader('Cache-Control');
-        return $cacheControl && preg_match('/(?:^|[\s,])public(?:$|[\s,])/i', (string) $cacheControl->getFieldValue()) === 1;
+        return $cacheControl
+            && preg_match('/(?:^|[\s,])public(?:$|[\s,])/i', (string) $cacheControl->getFieldValue()) === 1;
     }
 }

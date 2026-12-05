@@ -62,7 +62,8 @@ class Settings
      */
     public function formats(): array
     {
-        $chosen = array_map('trim', explode(',', strtolower((string) $this->scopeConfig->getValue(self::XML_PATH_FORMATS))));
+        $value = strtolower((string) $this->scopeConfig->getValue(self::XML_PATH_FORMATS));
+        $chosen = array_map('trim', explode(',', $value));
         return array_values(array_intersect(self::FORMATS, $chosen));
     }
 

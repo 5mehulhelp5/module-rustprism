@@ -48,7 +48,7 @@ class WorkList extends AbstractDb
     /**
      * Adds rows in one statement; a picture and format that has a row keeps it as it is.
      *
-     * @param list<array{path_hash:string, path:string, format:string}> $rows
+     * @param list<array{path_hash:string,path:string,format:string}> $rows
      * @return int rows added
      */
     public function insert(array $rows): int
@@ -137,7 +137,7 @@ class WorkList extends AbstractDb
      * Sets columns of rows.
      *
      * @param list<int> $ids
-     * @param array<string, mixed> $values
+     * @param array<string,mixed> $values
      * @return int
      */
     public function change(array $ids, array $values): int
@@ -185,7 +185,7 @@ class WorkList extends AbstractDb
     /**
      * Rows by conditions.
      *
-     * @param array<string, mixed> $where
+     * @param array<string,mixed> $where
      * @param string|list<string> $order
      * @param int $limit
      * @return list<array<string, mixed>>

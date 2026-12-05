@@ -34,7 +34,8 @@ class TagScanner
      *
      * @param string $html
      * @param list<string> $names lower-case tag names
-     * @return list<array{name:string, start:int, end:int, attributes:array<string, string>, inPicture:bool, doubtful:bool}>
+     * @return list<array{name:string, start:int, end:int, attributes:array<string, string>, inPicture:bool,
+     *     doubtful:bool}>
      */
     public function scan(string $html, array $names = ['img']): array
     {
@@ -108,8 +109,9 @@ class TagScanner
     }
 
     /**
-     * The offset after a comment, or after what a browser treats as one (`<!…>`, `<?…>`); -1 when it
-     * never ends.
+     * The offset after a comment; -1 when it never ends.
+     *
+     * What a browser treats as a comment counts as one: `<!…>` and `<?…>`.
      *
      * @param string $html
      * @param int $at the offset of its `<`
@@ -141,7 +143,7 @@ class TagScanner
      * @param string $html
      * @param int $at the offset after the tag's name
      * @param int $length
-     * @param array<string, string>|null $attributes filled when it is an array
+     * @param array<string,string>|null $attributes filled when it is an array
      * @param bool $doubtful set when an attribute is not written cleanly
      * @return int
      */

@@ -25,7 +25,7 @@ class Cores
      */
     public function count(): int
     {
-        // phpcs:ignore Generic.PHP.NoSilencedErrors -- a list that cannot be read counts as one core
+        // phpcs:ignore Generic.PHP.NoSilencedErrors, Magento2.Functions.DiscouragedFunction -- the kernel's own list; unreadable counts as one core
         $list = @file_get_contents($this->file);
         return max(1, is_string($list) ? (int) preg_match_all('/^processor\s*:/m', $list) : 1);
     }

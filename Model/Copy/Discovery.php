@@ -66,7 +66,7 @@ class Discovery
      *
      * @param list<string> $list emptied here
      * @param list<string>|null $formats
-     * @param array{found:int, added:int, full:bool} $result
+     * @param array{found:int,added:int,full:bool} $result
      * @return bool
      */
     private function flush(array &$list, ?array $formats, array &$result): bool

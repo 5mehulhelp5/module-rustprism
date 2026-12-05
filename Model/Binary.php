@@ -390,8 +390,9 @@ class Binary
     }
 
     /**
-     * What is put in front of the program to start it with the lowest priority; nothing when that is
-     * not wanted or the system has no `nice`.
+     * What is put in front of the program to start it with the lowest priority.
+     *
+     * Nothing when that is not wanted or the system has no `nice`.
      *
      * @param bool $lowPriority
      * @return list<string>

@@ -65,12 +65,16 @@ class Report
         $lines = [];
         $enabled = $this->settings->enabled();
         $formats = $this->settings->formats();
-        $quality = array_map(fn (string $format): string => $format . ' ' . $this->settings->quality($format), $formats);
+        $quality = array_map(
+            fn (string $format): string => $format . ' ' . $this->settings->quality($format),
+            $formats
+        );
         $threads = $this->settings->threads();
         $lines[] = 'compression:   ' . ($enabled ? 'on' : 'off') . ' (' . Settings::XML_PATH_ENABLED . ')'
             . ', formats: ' . ($formats === [] ? 'none' : implode(', ', $formats))
             . ($quality === [] ? '' : ', quality: ' . implode(', ', $quality))
-            . ', threads: ' . ($threads > 0 ? $threads : $this->cores->half() . ' (half of ' . $this->cores->count() . ' cores)');
+            . ', threads: '
+            . ($threads > 0 ? $threads : $this->cores->half() . ' (half of ' . $this->cores->count() . ' cores)');
         $problem = $this->conditions->problem();
         $lines[] = 'conversion:    ' . (!$enabled ? 'OFF: no copies are made' : ($problem === null
             ? 'READY: a background job makes copies every five minutes' : 'NOT READY: ' . $problem));
@@ -81,7 +85,8 @@ class Report
             $lines[] = ($n === 0 ? 'work list:     ' : '               ') . $line;
         }
         $last = $this->lastConversion->read();
-        $lines[] = 'last convert:  ' . ($last === null ? 'none recorded' : $last['time'] . ': ' . $this->summary($last));
+        $lines[] = 'last convert:  '
+            . ($last === null ? 'none recorded' : $last['time'] . ': ' . $this->summary($last));
         try {
             $emptied = $this->pageCacheEmptied->time();
         } catch (\Throwable $e) {
@@ -96,7 +101,7 @@ class Report
     /**
      * The result of a run in one line.
      *
-     * @param array<string, mixed> $result what Model/Copy/Run answered
+     * @param array<string,mixed> $result what Model/Copy/Run answered
      * @return string
      */
     public function summary(array $result): string

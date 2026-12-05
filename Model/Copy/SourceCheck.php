@@ -66,7 +66,7 @@ class SourceCheck
     {
         $now = (int) $this->clock->now();
         $found = ['checked' => 0, 'changed' => 0, 'gone' => 0];
-        $same = [];
+        $unchanged = [];
         $states = [WorkListInterface::STATE_DONE, WorkListInterface::STATE_SKIPPED, WorkListInterface::STATE_FAILED];
         foreach ($this->resource->checkedBefore($states, $before, $limit) as $row) {
             $found['checked']++;
@@ -78,8 +78,9 @@ class SourceCheck
                 continue;
             }
             $hasCopy = !$done || $this->locator->hasCopy((string) $row['path'], (string) $row['format']);
-            if ($hasCopy && $source['size'] === (int) $row['source_size'] && $source['mtime'] === (int) $row['source_mtime']) {
-                $same[] = (int) $row['copy_id'];
+            $same = $source['size'] === (int) $row['source_size'] && $source['mtime'] === (int) $row['source_mtime'];
+            if ($hasCopy && $same) {
+                $unchanged[] = (int) $row['copy_id'];
                 continue;
             }
             $this->resource->change([(int) $row['copy_id']], [
@@ -93,15 +94,16 @@ class SourceCheck
             ]);
             $found['changed']++;
         }
-        $this->resource->change($same, ['checked_at' => $now]);
+        $this->resource->change($unchanged, ['checked_at' => $now]);
         return $found;
     }
 
     /**
-     * An original that is gone: its row is marked when a copy of it is or may be on disk, and removed
-     * otherwise.
+     * Marks the row of an original that is gone, or removes it.
      *
-     * @param array<string, mixed> $row
+     * The row is marked when a copy of the original is or may be on disk, and removed otherwise.
+     *
+     * @param array<string,mixed> $row
      * @param int $now
      * @return void
      */

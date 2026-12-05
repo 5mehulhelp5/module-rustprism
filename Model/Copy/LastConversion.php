@@ -23,7 +23,7 @@ class LastConversion
     /**
      * Keeps the result of a run.
      *
-     * @param array<string, mixed> $result
+     * @param array<string,mixed> $result
      * @return void
      */
     public function write(array $result): void

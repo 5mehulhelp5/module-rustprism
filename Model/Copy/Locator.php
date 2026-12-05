@@ -71,6 +71,7 @@ class Locator
                 continue;
             }
             $rest = substr($url, strlen($prefix));
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the path of a URL, checked in full below
             $path = rawurldecode($rest);
             if (!$this->eligible($path)) {
                 return null;
@@ -83,7 +84,7 @@ class Locator
     /**
      * The URL of a copy, written the way the original's URL was.
      *
-     * @param array{path:string, prefix:string, rest:string} $located what fromUrl() answered
+     * @param array{path:string,prefix:string,rest:string} $located what fromUrl() answered
      * @param string $format
      * @return string
      */
@@ -104,7 +105,8 @@ class Locator
         if (!$this->plain($path) || $this->excluded($path)) {
             return false;
         }
-        if (!in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::EXTENSIONS, true)) {
+        $dot = strrpos($path, '.');
+        if ($dot === false || !in_array(strtolower(substr($path, $dot + 1)), self::EXTENSIONS, true)) {
             return false;
         }
         if (!$underRoots) {
@@ -167,8 +169,8 @@ class Locator
      */
     public function prepare(string $path): void
     {
-        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
-            ->create(dirname($this->copyPath($path, Settings::FORMATS[0])));
+        $copy = $this->copyPath($path, Settings::FORMATS[0]);
+        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->create(substr($copy, 0, (int) strrpos($copy, '/')));
     }
 
     /**
