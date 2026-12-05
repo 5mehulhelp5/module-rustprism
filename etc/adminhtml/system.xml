@@ -4,7 +4,7 @@
     <system>
         <section id="system">
             <group id="rustprism" translate="label" type="text" sortOrder="995"
-                   showInDefault="1" showInWebsite="0" showInStore="0">
+                   showInDefault="1" showInWebsite="1" showInStore="1">
                 <label>Rustprism</label>
                 <field id="resize_enabled" translate="label comment" type="select" sortOrder="10"
                        showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
@@ -25,6 +25,97 @@
                     <comment>0 uses all cores on the command line and at most four for a web request.</comment>
                     <depends>
                         <field id="resize_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_enabled" translate="label comment" type="select" sortOrder="30"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Make AVIF and WebP copies of pictures</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/compression/enabled</config_path>
+                    <comment>
+                        A background job writes smaller copies of JPEG and PNG pictures into the media folder
+                        rustprism. Originals are never changed. Check with bin/magento rustprism:status.
+                    </comment>
+                </field>
+                <field id="compression_formats" translate="label comment" type="multiselect" sortOrder="40"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Formats of the copies</label>
+                    <source_model>Storeframe\Rustprism\Model\Config\Source\Formats</source_model>
+                    <config_path>rustprism/compression/formats</config_path>
+                    <can_be_empty>1</can_be_empty>
+                    <comment>AVIF copies are smaller and take about ten times the processor time of WebP copies.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_quality_webp" translate="label comment" type="text" sortOrder="50"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>WebP quality</label>
+                    <config_path>rustprism/compression/quality_webp</config_path>
+                    <validate>validate-digits validate-digits-range digits-range-1-100</validate>
+                    <comment>1 to 100. Copies that exist keep the quality they were made with.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_quality_avif" translate="label comment" type="text" sortOrder="60"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>AVIF quality</label>
+                    <config_path>rustprism/compression/quality_avif</config_path>
+                    <validate>validate-digits validate-digits-range digits-range-1-100</validate>
+                    <comment>1 to 100. Copies that exist keep the quality they were made with.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_roots" translate="label comment" type="textarea" sortOrder="70"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Media folders with pictures to copy</label>
+                    <config_path>rustprism/compression/roots</config_path>
+                    <comment>Folders under the media directory, separated by commas or lines.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_row_cap" translate="label comment" type="text" sortOrder="80"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Most pictures in the work list</label>
+                    <config_path>rustprism/compression/row_cap</config_path>
+                    <validate>validate-digits</validate>
+                    <comment>One row per picture and format. No picture is added above this number; 0 is no limit.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="compression_threads" translate="label comment" type="text" sortOrder="90"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Processor cores for making copies</label>
+                    <config_path>rustprism/compression/threads</config_path>
+                    <validate>validate-digits</validate>
+                    <comment>0 uses half the cores, at least one.</comment>
+                    <depends>
+                        <field id="compression_enabled">1</field>
+                    </depends>
+                </field>
+                <field id="output_enabled" translate="label comment" type="select" sortOrder="100"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Offer the copies in storefront pages</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/enabled</config_path>
+                    <comment>
+                        A picture with a finished copy is wrapped in a picture element that names the copy; browsers
+                        that cannot show it load the original. Switch on after copies exist, and look at the
+                        storefront afterwards.
+                    </comment>
+                </field>
+                <field id="output_queue" translate="label comment" type="select" sortOrder="110"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Add pictures seen in pages to the work list</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/queue</config_path>
+                    <comment>Only pages that the page cache may keep add pictures, and only while copies are made.</comment>
+                    <depends>
+                        <field id="output_enabled">1</field>
                     </depends>
                 </field>
             </group>

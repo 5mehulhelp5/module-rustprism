@@ -6,6 +6,19 @@
                 <enabled>0</enabled>
                 <threads>0</threads>
             </resize>
+            <compression>
+                <enabled>0</enabled>
+                <formats>webp</formats>
+                <quality_webp>80</quality_webp>
+                <quality_avif>65</quality_avif>
+                <roots>catalog/product,catalog/category,wysiwyg</roots>
+                <row_cap>500000</row_cap>
+                <threads>0</threads>
+            </compression>
+            <output>
+                <enabled>0</enabled>
+                <queue>0</queue>
+            </output>
         </rustprism>
     </default>
 </config>
