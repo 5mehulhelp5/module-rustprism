@@ -49,6 +49,16 @@ class Binary
     private const REQUEST_LIMIT_MOST = 20.0;
 
     /**
+     * Seconds a list of copies may take when the caller names no limit: a base and a part per copy.
+     * An AVIF of a very large original takes minutes on one thread.
+     */
+    private const CONVERT_LIMIT = 120.0;
+    private const CONVERT_LIMIT_PER_COPY = 60.0;
+
+    /** Where the system's `nice` is looked for; it starts the program with the lowest priority. */
+    private const NICE_FILES = ['/usr/bin/nice', '/bin/nice'];
+
+    /**
      * @var string
      */
     private readonly string $machine;
@@ -68,12 +78,14 @@ class Binary
      * @param BinaryCheck $binaryCheck
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
      * @param float|null $drawTimeout seconds a job list may take instead of drawLimit(); for tests
+     * @param list<string>|null $niceFiles where `nice` is looked for instead of the usual places; for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
         private readonly BinaryCheck $binaryCheck,
         ?string $machine = null,
-        private readonly ?float $drawTimeout = null
+        private readonly ?float $drawTimeout = null,
+        private readonly ?array $niceFiles = null
     ) {
         $this->machine = $machine ?? php_uname('m');
     }
@@ -311,10 +323,87 @@ class Binary
         }
         $answer = $this->run($args, $this->drawTimeout ?? $this->drawLimit($sizes, $request), $input);
         if ($answer['exit'] !== 0 && ($answer['pid'] ?? 0) > 0) {
-            $this->removeLeftovers($jobs, (int) $answer['pid']);
+            $targets = [];
+            foreach ($jobs as $job) {
+                foreach ($job['sizes'] ?? [] as $size) {
+                    $targets[] = (string) ($size['target'] ?? '');
+                }
+            }
+            $this->removeLeftovers($targets, (int) $answer['pid']);
         }
         unset($answer['pid']);
         return $answer;
+    }
+
+    /**
+     * Seconds a list of that many copies may take when the caller names no limit.
+     *
+     * @param int $copies
+     * @return float
+     */
+    public function convertLimit(int $copies): float
+    {
+        return self::CONVERT_LIMIT + self::CONVERT_LIMIT_PER_COPY * $copies;
+    }
+
+    /**
+     * Hands a list of copies to the binary's `convert` mode (no shell) and returns what it answered.
+     *
+     * $jobs is the program's job list for copies: one entry per copy with `source`, `target`, `format`
+     * and its options. $threads 0 lets the program use every core. $limit is the seconds the list may
+     * take; null for convertLimit(). With $lowPriority the program is started through the system's
+     * `nice` at the lowest priority when that is installed, and as usual when it is not: `nice`
+     * replaces itself with the program, so the process that is watched and stopped is the program.
+     * `started` says whether the program was started at all: when it is false, nothing was tried and
+     * `stderr` holds why. As in draw(), the binary is looked at again first, and the temporary files of
+     * a run that was stopped or ended badly are removed.
+     *
+     * @param array $jobs
+     * @param int $threads
+     * @param float|null $limit
+     * @param bool $lowPriority
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
+     */
+    public function convert(array $jobs, int $threads = 0, ?float $limit = null, bool $lowPriority = false): array
+    {
+        $notStarted = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why,
+            'seconds' => 0.0, 'started' => false];
+        $problem = $this->problem();
+        if ($problem !== null) {
+            return $notStarted($problem);
+        }
+        $input = json_encode(['jobs' => array_values($jobs)], JSON_UNESCAPED_SLASHES);
+        if (!is_string($input)) {
+            return $notStarted('the job list cannot be written as JSON: ' . json_last_error_msg());
+        }
+        $args = ['convert'];
+        if ($threads > 0) {
+            array_push($args, '--threads', (string) $threads);
+        }
+        $answer = $this->run($args, $limit ?? $this->convertLimit(count($jobs)), $input, $this->nice($lowPriority));
+        $pid = (int) ($answer['pid'] ?? 0);
+        if ($answer['exit'] !== 0 && $pid > 0) {
+            $this->removeLeftovers(array_map(static fn ($job): string => (string) ($job['target'] ?? ''), $jobs), $pid);
+        }
+        unset($answer['pid']);
+        return $answer + ['started' => $pid > 0];
+    }
+
+    /**
+     * What is put in front of the program to start it with the lowest priority; nothing when that is
+     * not wanted or the system has no `nice`.
+     *
+     * @param bool $lowPriority
+     * @return list<string>
+     */
+    private function nice(bool $lowPriority): array
+    {
+        foreach ($lowPriority ? ($this->niceFiles ?? self::NICE_FILES) : [] as $file) {
+            if (is_file($file) && is_executable($file)) {
+                return [$file, '-n', '19'];
+            }
+        }
+        return [];
     }
 
     /**
@@ -324,20 +413,17 @@ class Binary
      * and renames it when it is complete. Only names of exactly that form, for a target of this job
      * list and with the process id of this run, are removed; nothing else in the folders is touched.
      *
-     * @param array $jobs
+     * @param list<string> $targets the files the job list asked for
      * @param int $pid the process id the program ran under
      * @return void
      */
-    private function removeLeftovers(array $jobs, int $pid): void
+    private function removeLeftovers(array $targets, int $pid): void
     {
         try {
             $names = [];
-            foreach ($jobs as $job) {
-                foreach ($job['sizes'] ?? [] as $size) {
-                    $target = (string) ($size['target'] ?? '');
-                    if ($target !== '') {
-                        $names[dirname($target)]['.' . basename($target) . '.' . $pid . '-'] = true;
-                    }
+            foreach ($targets as $target) {
+                if ($target !== '') {
+                    $names[dirname($target)]['.' . basename($target) . '.' . $pid . '-'] = true;
                 }
             }
             foreach ($names as $folder => $prefixes) {
@@ -368,9 +454,10 @@ class Binary
      * @param list<string> $args
      * @param float $timeout
      * @param string|null $input
+     * @param list<string> $starter a program and its arguments that start the binary in their place
      * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid?:int}
      */
-    private function run(array $args, float $timeout, ?string $input = null): array
+    private function run(array $args, float $timeout, ?string $input = null, array $starter = []): array
     {
         $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
         $problem = $this->startProblem();
@@ -378,7 +465,7 @@ class Binary
             return $failed($problem);
         }
         try {
-            return $this->start($args, $timeout, $input);
+            return $this->start($args, $timeout, $input, $starter);
         } catch (\Throwable $e) {
             return $failed('the program could not be run: ' . $e->getMessage());
         }
@@ -390,9 +477,10 @@ class Binary
      * @param list<string> $args
      * @param float $timeout
      * @param string|null $input
+     * @param list<string> $starter
      * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid:int}
      */
-    private function start(array $args, float $timeout, ?string $input): array
+    private function start(array $args, float $timeout, ?string $input, array $starter = []): array
     {
         $start = microtime(true);
         $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
@@ -408,7 +496,7 @@ class Binary
         }
         $spec = [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         // phpcs:ignore Magento2.Security.InsecureFunction -- the module's own pinned binary, argument list, no shell
-        $proc = proc_open([$this->path(), ...$args], $spec, $pipes);
+        $proc = proc_open([...$starter, $this->path(), ...$args], $spec, $pipes);
         if (!is_resource($proc)) {
             return $failed('proc_open failed');
         }

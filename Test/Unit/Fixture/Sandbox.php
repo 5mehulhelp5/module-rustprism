@@ -195,6 +195,11 @@ class Sandbox
      * `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
      * numbers), `noresults` (results that are no list), `list` (an answer that is a plain list).
      *
+     * Started with `convert` it answers one result per job, decided by the name of the original:
+     * `notsmaller*` is not smaller, `refuse-<reason>.*` is refused with that reason, `fail*` fails,
+     * `vanish*` is reported written without a file, anything else is written through a temporary name.
+     * It also keeps the priority it ran with.
+     *
      * @param string $version what `--version` prints
      * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
      * @return Binary
@@ -215,10 +220,13 @@ class Sandbox
             file_put_contents(__DIR__ . '/last-input.json', $input);
             file_put_contents(__DIR__ . '/runs', 'x', FILE_APPEND);
             $mode = is_file(__DIR__ . '/mode') ? trim(file_get_contents(__DIR__ . '/mode')) : '';
+            $convert = ($argv[1] ?? '') === 'convert';
+            $stat = (string) @file_get_contents('/proc/self/stat');
+            file_put_contents(__DIR__ . '/last-nice', explode(' ', substr($stat, (int) strrpos($stat, ')') + 2))[16] ?? '');
             if ($mode === 'hang' || $mode === 'crash') {
                 // as the program does mid-write: a temporary file per target, named with its own pid
-                foreach (json_decode($input, true)['jobs'] as $job) {
-                    foreach ($job['sizes'] as $n => $size) {
+                foreach (json_decode($input, true)['jobs'] as $j => $job) {
+                    foreach ($convert ? [$j => $job] : $job['sizes'] as $n => $size) {
                         $temp = dirname($size['target']) . '/.' . basename($size['target']) . '.' . getmypid()
                             . '-' . $n . '.tmp';
                         file_put_contents($temp, 'half a picture');
@@ -238,7 +246,27 @@ class Sandbox
                 exit(0);
             }
             $results = [];
-            foreach (json_decode($input, true)['jobs'] as $job) {
+            foreach ($convert ? json_decode($input, true)['jobs'] : [] as $n => $job) {
+                $name = basename($job['source']);
+                $in = (int) @filesize($job['source']);
+                $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'ok',
+                    'bytes_in' => $in, 'bytes_out' => 4, 'width' => 48, 'height' => 32];
+                if (str_starts_with($name, 'notsmaller')) {
+                    $result = ['status' => 'not_smaller', 'bytes_out' => $in] + $result;
+                } elseif (preg_match('/^refuse-([a-z_:]+)\./', $name, $m)) {
+                    $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'refused',
+                        'reason' => $m[1]];
+                } elseif (str_starts_with($name, 'fail')) {
+                    $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'failed',
+                        'reason' => 'decode'];
+                } elseif (!str_starts_with($name, 'vanish')) {
+                    $temp = dirname($job['target']) . '/.' . basename($job['target']) . '.' . getmypid() . '-' . $n . '.tmp';
+                    file_put_contents($temp, 'copy');
+                    rename($temp, $job['target']);
+                }
+                $results[] = $result;
+            }
+            foreach ($convert ? [] : json_decode($input, true)['jobs'] as $job) {
                 foreach ($job['sizes'] as $size) {
                     $result = ['source' => $job['source'], 'target' => $size['target'], 'status' => 'ok'];
                     $name = basename($size['target']);
@@ -294,9 +322,10 @@ class Sandbox
      * The locator over the module folder as it is (no binary unless one was installed).
      *
      * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
+     * @param list<string>|null $niceFiles where the low-priority starter is looked for, instead of the usual places
      * @return Binary
      */
-    public function binaryWithoutFile(?float $drawTimeout = null): Binary
+    public function binaryWithoutFile(?float $drawTimeout = null, ?array $niceFiles = null): Binary
     {
         $registrar = new class ($this->root . '/module') extends ComponentRegistrar {
             /**
@@ -314,7 +343,13 @@ class Sandbox
                 return $this->path;
             }
         };
-        return new Binary($registrar, new BinaryCheck(new VarFile($this->filesystem())), 'x86_64', $drawTimeout);
+        return new Binary(
+            $registrar,
+            new BinaryCheck(new VarFile($this->filesystem())),
+            'x86_64',
+            $drawTimeout,
+            $niceFiles
+        );
     }
 
     /**
@@ -346,6 +381,16 @@ class Sandbox
     public function lastArgs(): array
     {
         return json_decode((string) file_get_contents($this->root . '/module/bin/last-args.json'), true);
+    }
+
+    /**
+     * The nice value the stand-in ran with last.
+     *
+     * @return int
+     */
+    public function lastNice(): int
+    {
+        return (int) file_get_contents($this->root . '/module/bin/last-nice');
     }
 
     /**
