@@ -28,9 +28,12 @@
  *   quadrature to 8.7, and one level of scaling rounding makes 9.7: 10.
  * A real case above its limit is a finding to report, not a reason to raise the limit.
  *
- * The check outside the picture area is literal: every frame pixel of the decoded files ("frame", the
- * largest difference). A JPEG is compared after decoding, where the blocks next to the picture carry
- * the picture's rounding into the frame. For information only, three more columns split a JPEG's frame
+ * Outside the picture area a PNG's frame must be identical ("frame", the largest difference, is 0).
+ * A JPEG is compared after decoding, and its encoder blocks that straddle the picture edge carry the
+ * picture's one-level scaling rounding into the frame: the same two lossless frames put through one
+ * encoder reproduce the difference exactly. So a JPEG's frame may differ by at most P99_LIMIT, the
+ * bound already set for a picture pixel, and only within 16 pixels of the picture (two encoder blocks
+ * at 4:2:0); farther away it must be identical. Three more columns split a JPEG's frame
  * by distance from the picture area: "far" is the largest difference 8 pixels or more away, "near" and
  * "near99" are the largest difference and the 99th percentile within 8 pixels (per pixel, its worst
  * channel); "differ" counts the frame pixels that differ and "reach" is how many pixels the farthest
@@ -253,8 +256,9 @@ foreach ($gd as $i => $core) {
         $blockMax[$kind] = [$block, sprintf('%s at %d,%d', $name, $blockX, $blockY)];
     }
     [$frame, $far, $near, $near99, $differing, $reach] = frame($a, $b, $width, $height, $picture, 8);
+    $frameOk = $jpeg ? ($frame <= P99_LIMIT && $reach <= 16) : $frame === 0;
     $ok = $mean <= MEAN_LIMIT && $p99 <= P99_LIMIT && $block <= ($jpeg ? BLOCK_LIMIT_JPEG : BLOCK_LIMIT_PNG)
-        && $frame === 0 && $formatA === $formatB
+        && $frameOk && $formatA === $formatB
         && (!$jpeg || str_starts_with($formatB, 'jpeg progressive')) && $ratio >= SIZE_LOW && $ratio <= SIZE_HIGH;
     $broken += $ok ? 0 : 1;
     $meanSum += $mean;
