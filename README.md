@@ -51,7 +51,11 @@ that keeps old times, for example) keeps its copy until the copy is removed by h
 resized pictures under `catalog/product/cache`. Never the copy folder itself, a folder named `tmp`
 at any depth, or the first-level folders `captcha`, `import`, `importexport`, `downloadable`,
 `customer`, `customer_address` and `custom_options` (Magento's temporary and import folders and the
-ones a web server does not hand out). A folder that is a link is not entered. The program converts
+ones a web server does not hand out). A folder below the media directory that holds a `.htaccess`
+file is taken as private and is not entered either, whichever module made it. A folder that is a link
+is not entered. A picture of more than 25 million pixels gets a marker, so that one huge upload
+cannot use up the memory of a small server. A copy that could not be written (a full disk) leaves no
+marker and is tried again by the next run. The program converts
 only what it reproduces faithfully: animated PNGs, palette PNGs, pictures with an Exif rotation,
 pictures with a colour profile other than sRGB and the other kinds listed in `rust/README.md` get a
 marker and stay as they are.
@@ -66,8 +70,10 @@ are under Stores > Configuration > Advanced > System > Cron like every group's).
 - walks the media directory in the order of the names and looks at each entry once (one `stat`), and
   once at each copy;
 - converts what has neither a good copy nor a marker, in lists of four pictures per thread, and checks
-  its four-minute budget before every list; the program is stopped at the latest half a minute after
-  the budget;
+  its four-minute budget before every list. The program may take what is left of the budget and half
+  a minute for a list, so a run ends half a minute after its budget as a rule. At the very latest it
+  ends three and a half minutes after it: when the program ends badly on a list right at the end, one
+  picture of that list is still handed over alone, with the three minutes one copy may take;
 - uses half the processor cores (at least one), and starts the program through `nice` at the lowest
   priority where the system has `/usr/bin/nice` or `/bin/nice`;
 - when the budget ends, writes the picture it stopped behind to `var/rustprism/cursor.json`; the next
@@ -201,10 +207,8 @@ release accepts. The pin is there to notice a damaged file or a build that does 
 release. It is not a protection against tampering: whoever can write the module's folder can write
 the pin as well.
 
-The hash and the version are checked once for a file as it is, and the passed check is kept in
-`var/rustprism/binary_check.json`. Before every run the size, the modification and change times and
-the inode of the binary and of its pin are read again; when one of them changed, the full check is
-done again before anything is run.
+The hash and the version are checked once per process that uses the program (a run of the cron job
+or of a command), before anything is run. Requests for pages never check or start the program.
 
 A missing binary, a wrong checksum, another version, or a PHP that may not start programs
 (`proc_open` in `disable_functions`) all mean the same: no copies are made, `rustprism:status` says
