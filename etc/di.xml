@@ -7,6 +7,11 @@
         </arguments>
         <plugin name="storeframeRustprismFlushBatch" type="Storeframe\Rustprism\Plugin\FlushBatch"/>
     </type>
+    <type name="Storeframe\Rustprism\Model\Readiness">
+        <arguments>
+            <argument name="interceptionConfig" xsi:type="object">Magento\Framework\Interception\Config\Config</argument>
+        </arguments>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">
