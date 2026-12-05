@@ -1,0 +1,51 @@
+<?xml version="1.0"?>
+<schema xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:Setup/Declaration/Schema/etc/schema.xsd">
+    <table name="storeframe_rustprism_copy" resource="default" engine="innodb"
+           comment="Rustprism work list: one row per media picture and copy format">
+        <column xsi:type="int" name="copy_id" unsigned="true" nullable="false" identity="true" comment="Row ID"/>
+        <column xsi:type="varchar" name="path_hash" length="64" nullable="false"
+                comment="SHA-256 of the media-relative path"/>
+        <column xsi:type="varchar" name="format" length="8" nullable="false" comment="Format of the copy"/>
+        <column xsi:type="varchar" name="path" length="1024" nullable="false" comment="Media-relative path of the original"/>
+        <column xsi:type="varchar" name="state" length="8" nullable="false" default="new"
+                comment="new, done, skipped, failed or gone"/>
+        <column xsi:type="varchar" name="reason" length="64" nullable="true" comment="Why skipped or failed"/>
+        <column xsi:type="smallint" name="tries" unsigned="true" nullable="false" default="0"
+                comment="Failed attempts for the original as it is"/>
+        <column xsi:type="bigint" name="source_size" unsigned="true" nullable="false" default="0"
+                comment="Bytes of the original when last looked at; 0 before the first look"/>
+        <column xsi:type="bigint" name="source_mtime" unsigned="true" nullable="false" default="0"
+                comment="Modification time of the original when last looked at"/>
+        <column xsi:type="bigint" name="bytes_in" unsigned="true" nullable="false" default="0"
+                comment="Bytes of the original that was converted"/>
+        <column xsi:type="bigint" name="bytes_out" unsigned="true" nullable="false" default="0"
+                comment="Bytes of the copy"/>
+        <column xsi:type="int" name="checked_at" unsigned="true" nullable="false" default="0"
+                comment="Unix time the original was last looked at"/>
+        <column xsi:type="int" name="copy_stale_at" unsigned="true" nullable="false" default="0"
+                comment="Unix time since which a copy file is on disk that pages no longer name; 0 for none"/>
+        <column xsi:type="timestamp" name="created_at" on_update="false" nullable="false" default="CURRENT_TIMESTAMP"
+                comment="Created at"/>
+        <column xsi:type="timestamp" name="updated_at" on_update="true" nullable="false" default="CURRENT_TIMESTAMP"
+                comment="Updated at"/>
+        <constraint xsi:type="primary" referenceId="PRIMARY">
+            <column name="copy_id"/>
+        </constraint>
+        <constraint xsi:type="unique" referenceId="STOREFRAME_RUSTPRISM_COPY_PATH_HASH_FORMAT">
+            <column name="path_hash"/>
+            <column name="format"/>
+        </constraint>
+        <index referenceId="STOREFRAME_RUSTPRISM_COPY_STATE_SOURCE_SIZE" indexType="btree">
+            <column name="state"/>
+            <column name="source_size"/>
+        </index>
+        <index referenceId="STOREFRAME_RUSTPRISM_COPY_STATE_CHECKED_AT" indexType="btree">
+            <column name="state"/>
+            <column name="checked_at"/>
+        </index>
+        <index referenceId="STOREFRAME_RUSTPRISM_COPY_COPY_STALE_AT" indexType="btree">
+            <column name="copy_stale_at"/>
+        </index>
+    </table>
+</schema>
