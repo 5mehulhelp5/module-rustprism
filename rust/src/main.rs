@@ -19,17 +19,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::ExitCode;
 
-use fast_image_resize::ResizeAlg;
 use rayon::prelude::*;
 
 use job::{Job, JobList, Outcome, Report, Size, Status, Stop, failed, refused};
 
-const USAGE: &str =
-    "usage: rustprism [--threads N] [--filter NAME] < jobs.json\n       rustprism --version";
+const USAGE: &str = "usage: rustprism [--threads N] < jobs.json\n       rustprism --version";
 
 struct Options {
     threads: usize,
-    alg: ResizeAlg,
 }
 
 enum Command {
@@ -38,23 +35,19 @@ enum Command {
 }
 
 fn parse_args(args: &[String]) -> Option<Command> {
-    let mut options = Options {
-        threads: 0,
-        alg: draw::filter(draw::DEFAULT_FILTER)?,
-    };
+    let mut options = Options { threads: 0 };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--version" => return Some(Command::Version),
             "--threads" => options.threads = args.next()?.parse().ok().filter(|n| *n > 0)?,
-            "--filter" => options.alg = draw::filter(args.next()?)?,
             _ => return None,
         }
     }
     Some(Command::Run(options))
 }
 
-fn draw_size(source: &draw::Source, size: &Size, alg: ResizeAlg) -> Result<(), Stop> {
+fn draw_size(source: &draw::Source, size: &Size) -> Result<(), Stop> {
     let rules = draw::Rules {
         keep_aspect_ratio: size.keep_aspect_ratio,
         keep_frame: size.keep_frame,
@@ -66,7 +59,7 @@ fn draw_size(source: &draw::Source, size: &Size, alg: ResizeAlg) -> Result<(), S
         keep_transparency: size.keep_transparency,
         background: size.background,
     };
-    let frame = draw::render(source, geometry, paint, alg)?;
+    let frame = draw::render(source, geometry, paint)?;
     let bytes = draw::encode(source.kind, &frame, job::jpeg_quality(size.quality)?)?;
     draw::write_atomic(Path::new(&size.target), &bytes).map_err(|e| failed(format!("write: {e}")))
 }
@@ -85,7 +78,7 @@ fn load(job: &Job) -> Result<draw::Source, Stop> {
 }
 
 /// Decodes the original once, when at least one size passes its checks, and draws the sizes in parallel.
-fn run_job(job: &Job, alg: ResizeAlg) -> Vec<Outcome> {
+fn run_job(job: &Job) -> Vec<Outcome> {
     let mut stops: Vec<Option<Stop>> = job.sizes.iter().map(|size| size.precheck().err()).collect();
     if stops.iter().any(Option::is_none) {
         match load(job) {
@@ -96,7 +89,7 @@ fn run_job(job: &Job, alg: ResizeAlg) -> Vec<Outcome> {
                     .zip(&stops)
                     .map(|(size, stop)| {
                         stop.clone()
-                            .or_else(|| guarded(|| draw_size(&source, size, alg)).err())
+                            .or_else(|| guarded(|| draw_size(&source, size)).err())
                     })
                     .collect();
                 stops = drawn;
@@ -135,12 +128,7 @@ fn run(options: &Options) -> Result<(), String> {
         .num_threads(options.threads)
         .build()
         .map_err(|e| format!("thread pool: {e}"))?;
-    let results = pool.install(|| {
-        list.jobs
-            .par_iter()
-            .flat_map_iter(|job| run_job(job, options.alg))
-            .collect()
-    });
+    let results = pool.install(|| list.jobs.par_iter().flat_map_iter(run_job).collect());
     let report = Report {
         version: env!("CARGO_PKG_VERSION"),
         results,

@@ -6,9 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fast_image_resize::images::{Image, ImageRef};
-use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::{DynamicImage, ImageFormat, ImageReader};
+use rayon::prelude::*;
 
 use crate::job::{Stop, failed, refused};
 
@@ -90,25 +89,6 @@ pub fn geometry(
         dst_height: dst_height.round() as i64,
         frame_width: frame_width.round() as i64,
         frame_height: frame_height.round() as i64,
-    })
-}
-
-/// The resampling used unless `--filter` names another one: of the library's filters the closest to the
-/// adapter's area averaging on the golden set (Test/golden).
-pub const DEFAULT_FILTER: &str = "box";
-
-/// A resampling filter of the resize library by name.
-pub fn filter(name: &str) -> Option<ResizeAlg> {
-    Some(match name {
-        "nearest" => ResizeAlg::Nearest,
-        "box" => ResizeAlg::Convolution(FilterType::Box),
-        "bilinear" => ResizeAlg::Convolution(FilterType::Bilinear),
-        "hamming" => ResizeAlg::Convolution(FilterType::Hamming),
-        "catmull-rom" => ResizeAlg::Convolution(FilterType::CatmullRom),
-        "mitchell" => ResizeAlg::Convolution(FilterType::Mitchell),
-        "gaussian" => ResizeAlg::Convolution(FilterType::Gaussian),
-        "lanczos3" => ResizeAlg::Convolution(FilterType::Lanczos3),
-        _ => return None,
     })
 }
 
@@ -288,10 +268,128 @@ pub struct Frame {
 /// More pixels than this in one output are left to the caller's own image code.
 const MAX_FRAME_PIXELS: i64 = 64_000_000;
 
+/// For each output position along one axis: the first source position it covers and the share of
+/// every covered source position, summing to one. The output position `i` covers the source span from
+/// `i * n / m` to `(i + 1) * n / m`, and a source position counts by the part of it inside that span.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn spans(n: usize, m: usize) -> Vec<(usize, Vec<f32>)> {
+    let scale = n as f64 / m as f64;
+    (0..m)
+        .map(|i| {
+            let (from, to) = (i as f64 * scale, (i + 1) as f64 * scale);
+            let first = (from.floor() as usize).min(n - 1);
+            let mut shares: Vec<f32> = (first..n)
+                .take_while(|j| (*j as f64) < to)
+                .map(|j| ((((j + 1) as f64).min(to) - (j as f64).max(from)) / scale) as f32)
+                .collect();
+            if shares.is_empty() {
+                shares.push(1.0);
+            }
+            (first, shares)
+        })
+        .collect()
+}
+
+/// A channel value as the adapter's resampling stores it: half up, then cut to a whole number.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn channel(value: f32, max: f32) -> u8 {
+    if value >= max + 0.5 {
+        max as u8
+    } else {
+        (value + 0.5) as u8
+    }
+}
+
+/// Scales pixels by area averaging, as the adapter's `imagecopyresampled` does for reducing and for
+/// enlarging: every output pixel is the mean of the source area it covers. With an alpha channel
+/// (`alpha`, four bytes per pixel) the colours are weighted by opacity, the alpha is averaged in the
+/// adapter's 7-bit scale, and a pixel whose whole area is fully transparent comes out black.
+pub fn area_resize(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    alpha: bool,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let bytes = if alpha { 4 } else { 3 };
+    // Per pixel between the two passes: three colour sums, then for alpha the 7-bit alpha and the opacity.
+    let sums = if alpha { 5 } else { 3 };
+    let (columns, rows) = (spans(src_width, width), spans(src_height, height));
+
+    let mut wide = vec![0f32; src_height * width * sums];
+    wide.par_chunks_mut(width * sums)
+        .zip(src.par_chunks(src_width * bytes))
+        .for_each(|(out, line)| {
+            for (out, (first, shares)) in out.chunks_exact_mut(sums).zip(&columns) {
+                let mut acc = [0f32; 5];
+                for (p, share) in line[first * bytes..].chunks_exact(bytes).zip(shares) {
+                    if alpha {
+                        let stored = 127.0 - f32::from(p[3] >> 1);
+                        let opacity = (127.0 - stored) * share;
+                        acc[0] += f32::from(p[0]) * opacity;
+                        acc[1] += f32::from(p[1]) * opacity;
+                        acc[2] += f32::from(p[2]) * opacity;
+                        acc[3] += stored * share;
+                        acc[4] += opacity;
+                    } else {
+                        acc[0] += f32::from(p[0]) * share;
+                        acc[1] += f32::from(p[1]) * share;
+                        acc[2] += f32::from(p[2]) * share;
+                    }
+                }
+                out.copy_from_slice(&acc[..sums]);
+            }
+        });
+
+    let mut scaled = vec![0u8; width * height * bytes];
+    let line = width * sums;
+    scaled
+        .par_chunks_mut(width * bytes)
+        .zip(&rows)
+        .for_each(|(out, (first, shares))| {
+            let mut acc = vec![0f32; line];
+            for (k, share) in shares.iter().enumerate() {
+                let from = &wide[(first + k) * line..(first + k + 1) * line];
+                acc.iter_mut().zip(from).for_each(|(a, v)| *a += v * share);
+            }
+            for (out, acc) in out.chunks_exact_mut(bytes).zip(acc.chunks_exact(sums)) {
+                if alpha {
+                    let opacity = acc[4];
+                    let colour = |sum: f32| {
+                        if opacity == 0.0 {
+                            0
+                        } else {
+                            channel(sum / opacity, 255.0)
+                        }
+                    };
+                    let stored = channel(acc[3], 127.0);
+                    out.copy_from_slice(&[
+                        colour(acc[0]),
+                        colour(acc[1]),
+                        colour(acc[2]),
+                        255 - ((stored << 1) + (stored >> 6)),
+                    ]);
+                } else {
+                    out.copy_from_slice(&[
+                        channel(acc[0], 255.0),
+                        channel(acc[1], 255.0),
+                        channel(acc[2], 255.0),
+                    ]);
+                }
+            }
+        });
+    scaled
+}
+
 /// Draws one size as the adapter does: a frame filled with the background colour (transparent for a
 /// source with an alpha channel when transparency is kept), then the scaled picture copied over its
 /// rectangle. The picture replaces the frame's pixels; a source with an alpha channel keeps it.
-pub fn render(source: &Source, g: Geometry, paint: Paint, alg: ResizeAlg) -> Result<Frame, Stop> {
+pub fn render(source: &Source, g: Geometry, paint: Paint) -> Result<Frame, Stop> {
     let inside = g.dst_x >= 0
         && g.dst_y >= 0
         && g.dst_x + g.dst_width <= g.frame_width
@@ -316,36 +414,18 @@ pub fn render(source: &Source, g: Geometry, paint: Paint, alg: ResizeAlg) -> Res
         size(g.dst_height)?,
     );
     let channels = source.channels();
-
-    let mut scaled =
-        if (g.dst_width, g.dst_height) == (i64::from(source.width), i64::from(source.height)) {
-            source.pixels.clone()
-        } else {
-            let pixel_type = if source.alpha {
-                PixelType::U8x4
-            } else {
-                PixelType::U8x3
-            };
-            let from = ImageRef::new(source.width, source.height, &source.pixels, pixel_type)
-                .map_err(|e| failed(format!("resize: {e}")))?;
-            let (width, height) = (
-                u32::try_from(dst_width).map_err(|_| refused("geometry"))?,
-                u32::try_from(dst_height).map_err(|_| refused("geometry"))?,
-            );
-            let mut to = Image::new(width, height, pixel_type);
-            Resizer::new()
-                .resize(&from, &mut to, &ResizeOptions::new().resize_alg(alg))
-                .map_err(|e| failed(format!("resize: {e}")))?;
-            to.into_vec()
-        };
-    if source.alpha {
-        for p in scaled.as_chunks_mut::<4>().0 {
-            p[3] = gd_alpha(p[3]);
-            if p[3] == 0 {
-                p[..3].fill(0);
-            }
-        }
-    }
+    let (src_width, src_height) = (
+        size(i64::from(source.width))?,
+        size(i64::from(source.height))?,
+    );
+    let scaled = area_resize(
+        &source.pixels,
+        src_width,
+        src_height,
+        source.alpha,
+        dst_width,
+        dst_height,
+    );
 
     let [red, green, blue] = paint.background.unwrap_or([0, 0, 0]);
     let fill: &[u8] = match (source.alpha, paint.keep_transparency) {
@@ -656,5 +736,91 @@ mod tests {
     #[test]
     fn a_frame_that_rounds_to_zero_height_has_no_geometry_as_the_adapter_divides_by_it() {
         assert_eq!(geometry(300, 1, Some(50), None, rules(0b001)), None);
+    }
+
+    #[test]
+    fn a_whole_number_ratio_averages_each_block_and_rounds_half_up() {
+        // 4x2 -> 2x1: blocks (0,1,1,1) -> 0.75 -> 1 and (10,20,30,41) -> 25.25 -> 25, per channel.
+        let src = [
+            0, 0, 0, 1, 1, 1, 10, 10, 10, 20, 20, 20, 1, 1, 1, 1, 1, 1, 30, 30, 30, 41, 41, 41,
+        ];
+        assert_eq!(area_resize(&src, 4, 2, false, 2, 1), [1, 1, 1, 25, 25, 25]);
+        // 2 -> 1 with a mean of exactly x.5 goes up.
+        assert_eq!(
+            area_resize(&[0, 0, 0, 1, 1, 1], 2, 1, false, 1, 1),
+            [1, 1, 1]
+        );
+    }
+
+    #[test]
+    fn a_fractional_ratio_counts_a_source_pixel_by_the_part_covered() {
+        // 3 -> 2: the first output covers pixel 0 and half of pixel 1, the second the other half and pixel 2.
+        let src = [0, 0, 0, 90, 90, 90, 180, 180, 180];
+        assert_eq!(
+            area_resize(&src, 3, 1, false, 2, 1),
+            [30, 30, 30, 150, 150, 150]
+        );
+        // The same down a column.
+        assert_eq!(
+            area_resize(&src, 1, 3, false, 1, 2),
+            [30, 30, 30, 150, 150, 150]
+        );
+        // 5 -> 2: 2.5 source pixels each.
+        let src = [10, 0, 0, 20, 0, 0, 30, 0, 0, 40, 0, 0, 50, 0, 0];
+        assert_eq!(area_resize(&src, 5, 1, false, 2, 1), [18, 0, 0, 42, 0, 0]);
+    }
+
+    #[test]
+    fn enlarging_repeats_pixels_and_blends_only_where_an_output_pixel_spans_two() {
+        let src = [0, 0, 0, 100, 100, 100];
+        assert_eq!(
+            area_resize(&src, 2, 1, false, 4, 1),
+            [0, 0, 0, 0, 0, 0, 100, 100, 100, 100, 100, 100]
+        );
+        assert_eq!(
+            area_resize(&src, 2, 1, false, 3, 1),
+            [0, 0, 0, 50, 50, 50, 100, 100, 100]
+        );
+        assert_eq!(
+            area_resize(&[7, 8, 9], 1, 1, false, 3, 2),
+            [7, 8, 9].repeat(6)
+        );
+    }
+
+    #[test]
+    fn the_same_size_is_a_copy() {
+        let src: Vec<u8> = (0..=255).cycle().take(7 * 5 * 3).collect();
+        assert_eq!(area_resize(&src, 7, 5, false, 7, 5), src);
+    }
+
+    #[test]
+    fn colours_are_weighted_by_opacity_and_alpha_is_averaged_in_seven_bits() {
+        // Opaque red next to fully transparent blue: the colour is all red, the alpha half.
+        // Stored alpha 0 and 127 average to 63.5, stored as 64, written back as 255 - 129.
+        let src = [255, 0, 0, 255, 0, 0, 255, 0];
+        assert_eq!(area_resize(&src, 2, 1, true, 1, 1), [255, 0, 0, 126]);
+        // Two opaque pixels average plainly.
+        assert_eq!(
+            area_resize(&[100, 0, 0, 255, 200, 0, 0, 255], 2, 1, true, 1, 1),
+            [150, 0, 0, 255]
+        );
+        // Opacity 3:1 pulls the colour toward the more opaque pixel: (0 * 127 + 200 * 42) / 169 = 49.7.
+        // Alpha 255 is stored as 0, alpha 85 as 85; the mean 42.5 is stored as 43 and written back as 169.
+        assert_eq!(
+            area_resize(&[0, 0, 0, 255, 200, 0, 0, 85], 2, 1, true, 1, 1),
+            [50, 0, 0, 169]
+        );
+    }
+
+    #[test]
+    fn a_fully_transparent_area_comes_out_black_also_at_the_same_size() {
+        assert_eq!(
+            area_resize(&[9, 9, 9, 0, 80, 80, 80, 1], 2, 1, true, 1, 1),
+            [0, 0, 0, 0]
+        );
+        assert_eq!(
+            area_resize(&[9, 9, 9, 0, 80, 80, 80, 255], 2, 1, true, 2, 1),
+            [0, 0, 0, 0, 80, 80, 80, 255]
+        );
     }
 }

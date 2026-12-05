@@ -220,7 +220,7 @@ fn prints_its_version() {
 fn a_bad_option_or_job_list_exits_with_two() {
     assert_eq!(run_with(&["--threads", "many"], "0022", "{}").0, 2);
     assert_eq!(run_with(&["--threads", "0"], "0022", "{}").0, 2);
-    assert_eq!(run_with(&["--filter", "sharpest"], "0022", "{}").0, 2);
+    assert_eq!(run_with(&["--filter", "box"], "0022", "{}").0, 2);
     assert_eq!(run_with(&["--unknown"], "0022", "{}").0, 2);
     assert_eq!(run_with(&[], "0022", "not json").0, 2);
     assert_eq!(run_with(&[], "0022", r#"{"jobs":[{"source":"/a"}]}"#).0, 2);

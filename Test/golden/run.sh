@@ -2,8 +2,7 @@
 # Golden comparison: the same originals and rules drawn by the framework's GD image adapter and by the
 # Rust program, compared against the limits in compare.php. Everything runs in capped containers.
 #
-# usage: Test/golden/run.sh             build, draw both sides, compare, print timings
-#        Test/golden/run.sh --filters   compare every resampling filter of the Rust side (summary lines)
+# usage: Test/golden/run.sh     build, draw both sides, compare, print timings
 #
 # Needs docker, curl and sha256sum, and GOLDEN_PHP_IMAGE: a PHP 8 CLI image with the gd and imagick
 # extensions. The framework source and the photographs are fetched into .work/ (git-ignored) and
@@ -13,7 +12,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 work="$here/.work"
 php_image=${GOLDEN_PHP_IMAGE:?set GOLDEN_PHP_IMAGE to a PHP CLI image with the gd and imagick extensions}
-mode=${1:-compare}
 
 fetch() { # <url> <file> <sha256>
   if [ ! -f "$2" ] || ! echo "$3  $2" | sha256sum -c --status; then
@@ -51,24 +49,14 @@ in_php $php /golden/cases.php "$work"
 in_php $php /golden/core.php "$work/core" draw "$work/jobs-gd.json" > "$work/gd.json"
 gd_seconds=$(sed -n 's/^{"seconds":\([0-9.]*\),.*/\1/p' "$work/gd.json")
 
-draw_rust() { # <threads> <filter>: prints the wall time in seconds
+draw_rust() { # <threads>: prints the wall time in seconds
   rm -rf "$work/out/rust"; mkdir -p "$work/out/rust"
-  in_php sh -c 'start=$(date +%s%N); "$1/bin/rustprism" --threads "$2" --filter "$3" < "$1/jobs-rust.json" > "$1/rust.json"; end=$(date +%s%N); echo $(( (end - start) / 1000000 ))' sh "$work" "$1" "$2" \
+  in_php sh -c 'start=$(date +%s%N); "$1/bin/rustprism" --threads "$2" < "$1/jobs-rust.json" > "$1/rust.json"; end=$(date +%s%N); echo $(( (end - start) / 1000000 ))' sh "$work" "$1" \
     | awk '{ printf "%.3f\n", $1 / 1000 }'
 }
 
-if [ "$mode" = --filters ]; then
-  for filter in nearest box bilinear hamming catmull-rom mitchell gaussian lanczos3; do
-    draw_rust 2 "$filter" >/dev/null
-    printf '%-12s ' "$filter"
-    in_php $php /golden/compare.php "$work/gd.json" "$work/rust.json" --summary || true
-  done
-  exit 0
-fi
-
-default_filter=$(sed -n 's/^pub const DEFAULT_FILTER: &str = "\(.*\)";$/\1/p' "$root/rust/src/draw.rs")
-rust_one=$(draw_rust 1 "$default_filter")
-rust_two=$(draw_rust 2 "$default_filter")
+rust_one=$(draw_rust 1)
+rust_two=$(draw_rust 2)
 status=0
 in_php $php /golden/compare.php "$work/gd.json" "$work/rust.json" || status=$?
 echo "timing, same job list in the same capped container: core GD $gd_seconds s; Rust $rust_one s on one thread, $rust_two s on two"
