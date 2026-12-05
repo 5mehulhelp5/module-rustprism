@@ -205,6 +205,21 @@ class Sandbox
     }
 
     /**
+     * Installs a real build of the program with a matching pin and returns the locator for it.
+     *
+     * @param string $file a rustprism binary for this machine
+     * @return Binary
+     */
+    public function realBinary(string $file): Binary
+    {
+        $installed = $this->root . '/module/bin/rustprism-x86_64';
+        copy($file, $installed);
+        chmod($installed, 0755);
+        file_put_contents($installed . '.sha256', hash_file('sha256', $installed) . "  rustprism-x86_64\n");
+        return $this->binaryWithoutFile();
+    }
+
+    /**
      * The locator over the module folder as it is (no binary unless one was installed).
      *
      * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
