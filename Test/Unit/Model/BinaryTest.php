@@ -52,6 +52,14 @@ class BinaryTest extends TestCase
         $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $binary->problem());
     }
 
+    public function testAChangedBinaryIsNotRunForItsVersion(): void
+    {
+        $binary = $this->sandbox->binary();
+        file_put_contents($binary->path(), "\n# changed\n", FILE_APPEND);
+
+        $this->assertNull($binary->version());
+    }
+
     public function testAMissingPinIsRefused(): void
     {
         $binary = $this->sandbox->binary();

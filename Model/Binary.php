@@ -72,6 +72,24 @@ class Binary
      */
     public function problem(): ?string
     {
+        $problem = $this->fileProblem();
+        if ($problem !== null) {
+            return $problem;
+        }
+        $version = $this->askVersion();
+        if ($version !== self::ACCEPTED_VERSION) {
+            return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
+        }
+        return null;
+    }
+
+    /**
+     * Null when the file may be run: it is there, executable and equal to its sha256 pin; otherwise why not.
+     *
+     * @return string|null
+     */
+    private function fileProblem(): ?string
+    {
         $arch = $this->architecture();
         if ($arch === null) {
             return sprintf('no rustprism build for architecture "%s" (supported: x86_64, aarch64)', $this->machine);
@@ -92,23 +110,27 @@ class Binary
         if (!is_string($actual) || !hash_equals($pin, $actual)) {
             return sprintf('binary sha256 differs from bin/rustprism-%s.sha256', $arch);
         }
-        $version = $this->version();
-        if ($version !== self::ACCEPTED_VERSION) {
-            return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
-        }
         return null;
     }
 
     /**
-     * The `rustprism --version` output of the binary; null when no build fits, it is missing or it fails.
+     * The `rustprism --version` output of the binary; null when the file may not be run (no build fits,
+     * it is missing, not executable or differs from its pin) or it fails.
      *
      * @return string|null
      */
     public function version(): ?string
     {
-        if ($this->architecture() === null) {
-            return null;
-        }
+        return $this->fileProblem() === null ? $this->askVersion() : null;
+    }
+
+    /**
+     * Runs the binary for its version; the caller has checked the file.
+     *
+     * @return string|null
+     */
+    private function askVersion(): ?string
+    {
         $r = $this->run(['--version'], self::VERSION_TIMEOUT);
         return $r['exit'] === 0 ? trim($r['stdout']) : null;
     }
