@@ -6,6 +6,7 @@ namespace Storeframe\Rustprism\Test\Unit\Fixture;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Component\ComponentRegistrar;
 use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\Directory\PathValidator;
 use Magento\Framework\Filesystem\Directory\Write;
 use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Filesystem\DriverPool;
@@ -111,6 +112,76 @@ class Sandbox
                 return $directoryCode === DirectoryList::VAR_DIR ? $this->var : $this->root;
             }
         };
+    }
+
+    /**
+     * A filesystem on the real disk whose media and var directories are the sandbox's, with the path
+     * checks a directory has in a running shop.
+     *
+     * @return Filesystem
+     */
+    public function mediaFilesystem(): Filesystem
+    {
+        if (!is_dir($this->root . '/var')) {
+            mkdir($this->root . '/var', 0777, true);
+        }
+        $driver = new File();
+        $directories = [];
+        foreach ([DirectoryList::MEDIA => 'media', DirectoryList::VAR_DIR => 'var'] as $code => $folder) {
+            $directories[$code] = new Write(
+                new WriteFactory(new DriverPool()),
+                $driver,
+                $this->root . '/' . $folder . '/',
+                null,
+                new PathValidator($driver)
+            );
+        }
+        return new class ($directories) extends Filesystem {
+            /**
+             * @param array<string, Write> $directories
+             */
+            public function __construct(private readonly array $directories)
+            {
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function getDirectoryWrite($directoryCode, $driverCode = DriverPool::FILE)
+            {
+                return $this->directories[$directoryCode];
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function getDirectoryRead($directoryCode, $driverCode = DriverPool::FILE)
+            {
+                return $this->directories[$directoryCode];
+            }
+        };
+    }
+
+    /**
+     * Writes a file under the media folder, with its folders.
+     *
+     * @param string $path media-relative
+     * @param string $content
+     * @param int|null $mtime
+     * @return string absolute path
+     */
+    public function media(string $path, string $content = 'a picture', ?int $mtime = null): string
+    {
+        $file = $this->root . '/media/' . $path;
+        if (!is_dir(dirname($file))) {
+            mkdir(dirname($file), 0777, true);
+        }
+        file_put_contents($file, $content);
+        if ($mtime !== null) {
+            touch($file, $mtime);
+        }
+        clearstatcache(true, $file);
+        return $file;
     }
 
     /**
