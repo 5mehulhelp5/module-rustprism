@@ -273,8 +273,11 @@ removed only after the whole page cache was emptied at least 15 minutes after th
 any page takes to render). The module notes an emptying when Magento announces one: `cache:clean` of
 all types or of `full_page`, `cache:flush`, and the two "flush" buttons of the cache management page.
 Until then the file stays; `rustprism:status` shows the last emptying it saw. Deleting the folder
-`pub/media/rustprism` by hand is safe for visitors (the script above shows the originals) and the
-background job writes the copies again within hours; it is not needed for anything.
+`pub/media/rustprism` by hand is not needed for anything and has a price. Visitors keep seeing every
+picture (the script above shows the originals), but pages go on naming the copies until the
+background job looks at their originals again, up to an hour later, and writes them anew. Until then
+every named copy is a request the web server hands to PHP for a 404, and a page can shift while its
+pictures fall back to the originals.
 
 ### Settings of the copies
 
@@ -364,8 +367,14 @@ and page caches: pages are as before. The copies can stay.
 - Media in the database or on remote storage: no copies are made and pages are not rewritten.
 - HTML kept outside Magento's page cache, or by a cache that is emptied in ways Magento does not
   announce: such a cache can keep a page that names a copy longer than the module can know.
-- A replaced original keeps showing its old copy on pages rendered before the background job noticed
-  the change (it looks again at every original about once an hour).
+- A replaced original keeps showing its old copy until the background job notices the change. It
+  looks at an original again an hour after its last look, 2,000 rows per run, so a list of more than
+  about 24,000 rows takes longer than an hour to go round.
+- The main picture of a product page is loaded twice: the gallery's placeholder gets its copy, and
+  the gallery script then loads the original it knows from its own data.
+- WebKit (measured with 18.2) fetches the copy of a wrapped `loading="lazy"` image while it reads the
+  page, whether or not the image is near the viewport, and asks for it again when the image comes
+  into view. Other engines keep loading such images lazily.
 
 ## For developers
 
