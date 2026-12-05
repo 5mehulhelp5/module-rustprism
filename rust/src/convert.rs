@@ -5,8 +5,8 @@ use std::path::Path;
 
 use rgb::FromSlice;
 
-use crate::draw::{self, Header, Kind, Source};
 use crate::job::{ConvertJob, Stop, failed, refused};
+use crate::source::{self, Header, Kind, Source};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -25,8 +25,6 @@ pub struct Plan {
     pub alpha_quality: f32,
     /// The AVIF encoder's speed, 1 (slowest, smallest) to 10.
     pub speed: u8,
-    /// The copy is at most this wide; a narrower original keeps its size.
-    pub width: Option<u32>,
     /// The copy is kept only when it is at least this many percent smaller than the original file.
     pub min_saving_percent: u64,
 }
@@ -72,15 +70,6 @@ impl ConvertJob {
             },
         )?;
         let speed = within(self.speed, 6, 1..=10).ok_or_else(|| refused("speed_out_of_range"))?;
-        let width = match self.width {
-            None => None,
-            Some(width) => Some(
-                u32::try_from(width)
-                    .ok()
-                    .filter(|w| *w > 0)
-                    .ok_or_else(|| refused("invalid_dimensions"))?,
-            ),
-        };
         let min_saving = within(self.min_saving_percent, 10, 0..=99)
             .ok_or_else(|| refused("min_saving_out_of_range"))?;
         Ok(Plan {
@@ -88,26 +77,12 @@ impl ConvertJob {
             quality: f32::from(colour),
             alpha_quality: f32::from(alpha),
             speed,
-            width,
             min_saving_percent: u64::from(min_saving),
         })
     }
 }
 
 impl Plan {
-    /// The size of the copy of a picture: scaled down to the wanted width with its ratio kept (the
-    /// height rounded, at least one pixel), never enlarged.
-    pub fn output_size(&self, width: u32, height: u32) -> (u32, u32) {
-        match self.width {
-            Some(wanted) if wanted < width => {
-                let (w, h, n) = (u64::from(width), u64::from(height), u64::from(wanted));
-                let scaled = ((h * n + w / 2) / w).max(1);
-                (wanted, u32::try_from(scaled).unwrap_or(height))
-            }
-            _ => (width, height),
-        }
-    }
-
     /// Whether a copy of `bytes_out` bytes saves enough against an original of `bytes_in`.
     pub fn saves_enough(&self, bytes_in: u64, bytes_out: u64) -> bool {
         u128::from(bytes_out) * 100
@@ -155,7 +130,7 @@ struct Tags<'a> {
 /// A colour profile larger than this is not looked at: the picture is refused.
 const MAX_PROFILE_BYTES: u64 = 4 << 20;
 
-/// The tags of a JPEG whose structure `draw::inspect` has accepted: the segments before the first scan.
+/// The tags of a JPEG whose structure `source::inspect` has accepted: the segments before the first scan.
 fn jpeg_tags(bytes: &[u8]) -> Tags<'_> {
     let mut tags = Tags::default();
     let mut parts: Vec<(u8, &[u8])> = Vec::new();
@@ -431,15 +406,15 @@ fn colours_are_srgb(tags: &Tags) -> bool {
     }
 }
 
-/// Reads a file's header and refuses what is not converted: a WebP or AVIF, everything drawing
-/// refuses, more than one frame, a picture that viewers turn (the copy would lose the instruction),
+/// Reads a file's header and refuses what is not converted: a WebP or AVIF, everything that is not
+/// decoded here, more than one frame, a picture that viewers turn (the copy would lose the instruction),
 /// and colours that are not sRGB (the copy carries no profile, so they would shift). Nothing is
 /// decoded.
 pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
     if is_modern(bytes) {
         return Err(refused("already_modern_format"));
     }
-    let header = draw::inspect(bytes)?;
+    let header = source::inspect(bytes)?;
     let tags = match header.kind {
         Kind::Jpeg => jpeg_tags(bytes),
         Kind::Png => png_tags(bytes),
@@ -520,35 +495,21 @@ pub struct Done {
     pub height: u32,
 }
 
-/// Scales a decoded original of `bytes_in` file bytes, encodes it, and writes the copy when it is
-/// small enough. Everything runs in the calling thread.
+/// Encodes a decoded original of `bytes_in` file bytes at its own size and writes the copy when it
+/// is small enough. Everything runs in the calling thread.
 pub fn convert(plan: &Plan, source: &Source, bytes_in: u64, target: &Path) -> Result<Done, Stop> {
-    let (width, height) = plan.output_size(source.width, source.height);
+    let (width, height) = (source.width, source.height);
     if plan.format == Format::Webp && width.max(height) > WEBP_MAX_SIDE {
         return Err(refused("output_too_large"));
     }
-    let scaled;
-    let pixels = if (width, height) == (source.width, source.height) {
-        &source.pixels
-    } else {
-        scaled = draw::area_resize_in_this_thread(
-            &source.pixels,
-            source.width as usize,
-            source.height as usize,
-            source.alpha,
-            width as usize,
-            height as usize,
-        );
-        &scaled
-    };
-    let bytes = encode(plan, pixels, width, height, source.alpha)?;
+    let bytes = encode(plan, &source.pixels, width, height, source.alpha)?;
     if bytes.is_empty() {
         return Err(failed("encode: no data"));
     }
     let bytes_out = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let written = plan.saves_enough(bytes_in, bytes_out);
     if written {
-        draw::write_atomic(target, &bytes).map_err(|e| failed(format!("write: {e}")))?;
+        source::write_atomic(target, &bytes).map_err(|e| failed(format!("write: {e}")))?;
     }
     Ok(Done {
         written,
@@ -580,7 +541,6 @@ mod tests {
                 quality: 65.0,
                 alpha_quality: 65.0,
                 speed: 6,
-                width: None,
                 min_saving_percent: 10,
             })
         );
@@ -592,7 +552,6 @@ mod tests {
                 quality: 80.0,
                 alpha_quality: 100.0,
                 speed: 6,
-                width: None,
                 min_saving_percent: 10,
             })
         );
@@ -606,37 +565,12 @@ mod tests {
     }
 
     #[test]
-    fn the_copy_is_scaled_down_with_its_ratio_and_never_up() {
-        let wide = |width| Plan {
-            format: Format::Webp,
-            quality: 80.0,
-            alpha_quality: 100.0,
-            speed: 6,
-            width,
-            min_saving_percent: 10,
-        };
-        assert_eq!(wide(None).output_size(1200, 900), (1200, 900));
-        assert_eq!(wide(Some(700)).output_size(1200, 900), (700, 525));
-        assert_eq!(wide(Some(320)).output_size(1200, 901), (320, 240));
-        assert_eq!(wide(Some(33)).output_size(320, 240), (33, 25));
-        assert_eq!(wide(Some(1200)).output_size(1200, 900), (1200, 900));
-        assert_eq!(wide(Some(1201)).output_size(1200, 900), (1200, 900));
-        assert_eq!(wide(Some(10)).output_size(3000, 2), (10, 1));
-        assert_eq!(wide(Some(1)).output_size(2, 60_000), (1, 30_000));
-        assert_eq!(
-            wide(Some(u32::MAX - 1)).output_size(u32::MAX, u32::MAX),
-            (u32::MAX - 1, u32::MAX - 1)
-        );
-    }
-
-    #[test]
     fn a_copy_is_kept_from_exactly_the_wanted_share_on() {
         let saving = |percent| Plan {
             format: Format::Webp,
             quality: 80.0,
             alpha_quality: 100.0,
             speed: 6,
-            width: None,
             min_saving_percent: percent,
         };
         assert!(saving(10).saves_enough(1000, 900));

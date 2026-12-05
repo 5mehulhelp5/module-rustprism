@@ -1,24 +1,18 @@
-//! Draws resized pictures from a job list.
+//! Writes AVIF and WebP copies of pictures from a job list.
 //!
-//! The job list is JSON on stdin: `{"jobs":[{"source":"/abs/original","sizes":[{"target":"/abs/file",
-//! "width":240,"height":300,"keep_aspect_ratio":true,"keep_frame":true,"keep_transparency":true,
-//! "constrain_only":true,"background":[255,255,255],"quality":80}]}]}`. Each original is decoded once
-//! and every size is drawn with the geometry and pixel rules of the framework's GD image adapter.
-//! The result is JSON on stdout: `{"version":"…","results":[{"source":…,"target":…,"status":"ok" |
-//! "refused" | "failed","reason":…}]}`, one entry per size in input order. A refused or failed size
-//! writes no file; the caller draws it with its own image code.
-//!
-//! `rustprism convert` reads another job list, `{"jobs":[{"source":"/abs/original","target":
-//! "/abs/copy.avif","format":"avif"}]}`, and writes an AVIF or WebP copy of each original, kept only
-//! when it is smaller than the original by a wanted share; its results add `not_smaller` and the
-//! byte counts and size of the copy.
+//! `rustprism convert` reads the job list as JSON on stdin, `{"jobs":[{"source":"/abs/original",
+//! "target":"/abs/copy.avif","format":"avif"}]}`, and writes a copy of each original, kept only when
+//! it is smaller than the original by a wanted share. The result is JSON on stdout:
+//! `{"version":"…","results":[{"source":…,"target":…,"status":"ok" | "not_smaller" | "refused" |
+//! "failed","reason":…}]}`, one entry per job in input order, with the byte counts and the size of
+//! the copy. A job that is not `ok` writes no file.
 //!
 //! Exit status: 0 when the list was processed (whatever the single results), 2 on a usage error or
 //! an unreadable job list.
 
 mod convert;
-mod draw;
 mod job;
+mod source;
 
 use std::io::{Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -27,15 +21,11 @@ use std::process::ExitCode;
 
 use rayon::prelude::*;
 
-use job::{
-    ConvertJob, ConvertList, Converted, Job, JobList, Outcome, Report, Size, Status, Stop, failed,
-    refused,
-};
+use job::{ConvertJob, ConvertList, Converted, Report, Status, Stop, failed, refused};
 
-const USAGE: &str = "usage: rustprism [convert] [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json\n       rustprism --version";
+const USAGE: &str = "usage: rustprism convert [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json\n       rustprism --version";
 
-/// An original with more pixels than this is left to the caller's own image code: 64 million pixels
-/// decode to 192 MB of RGB. The caller can lower the cap, not raise it.
+/// An original with more pixels than this is refused: 64 million pixels decode to 192 MB of RGB. The caller can lower the cap, not raise it.
 const MAX_SOURCE_PIXELS: u64 = 64_000_000;
 
 /// Bytes the originals decoded at the same time may take together, unless the caller names its own.
@@ -49,18 +39,15 @@ struct Options {
 
 enum Command {
     Version,
-    Run(Options),
     Convert(Options),
 }
 
-/// The mode is the first argument: `convert`, or none for drawing.
+/// The mode is the first argument: `convert`. `--version` alone asks for the version.
 fn parse_args(args: &[String]) -> Option<Command> {
     match args.split_first() {
-        Some((mode, rest)) if mode == "convert" => match parse_options(rest)? {
-            Command::Run(options) => Some(Command::Convert(options)),
-            other => Some(other),
-        },
-        _ => parse_options(args),
+        Some((mode, rest)) if mode == "convert" => parse_options(rest),
+        Some((flag, [])) if flag == "--version" => Some(Command::Version),
+        _ => None,
     }
 }
 
@@ -85,7 +72,7 @@ fn parse_options(args: &[String]) -> Option<Command> {
             _ => return None,
         }
     }
-    Some(Command::Run(options))
+    Some(Command::Convert(options))
 }
 
 /// The worker threads for `asked` (0: as many as the cores this process may use). More threads than
@@ -129,7 +116,7 @@ enum Turn {
 }
 
 /// Weighs a file of `file_bytes` against the limits, with its header once that has been read.
-fn weigh(limits: &Limits, file_bytes: u64, header: Option<&draw::Header>) -> Result<Turn, Stop> {
+fn weigh(limits: &Limits, file_bytes: u64, header: Option<&source::Header>) -> Result<Turn, Stop> {
     let too_large = || refused("source_too_large");
     if file_bytes > limits.budget {
         return Err(too_large());
@@ -148,23 +135,6 @@ fn weigh(limits: &Limits, file_bytes: u64, header: Option<&draw::Header>) -> Res
     })
 }
 
-fn draw_size(source: &draw::Source, size: &Size) -> Result<(), Stop> {
-    let rules = draw::Rules {
-        keep_aspect_ratio: size.keep_aspect_ratio,
-        keep_frame: size.keep_frame,
-        constrain_only: size.constrain_only,
-    };
-    let geometry = draw::geometry(source.width, source.height, size.width, size.height, rules)
-        .ok_or_else(|| refused("geometry"))?;
-    let paint = draw::Paint {
-        keep_transparency: size.keep_transparency,
-        background: size.background,
-    };
-    let frame = draw::render(source, geometry, paint)?;
-    let bytes = draw::encode(source.kind, &frame, job::jpeg_quality(size.quality)?)?;
-    draw::write_atomic(Path::new(&size.target), &bytes).map_err(|e| failed(format!("write: {e}")))
-}
-
 /// A panic in a decoder or encoder must cost one result, not the run.
 fn guarded<T>(work: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(failed("internal error")))
@@ -172,34 +142,18 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
 
 /// An original, decoded, with the length of its file, or put off until it can be decoded alone.
 enum Loaded {
-    Source(draw::Source, u64),
+    Source(source::Source, u64),
     Later,
 }
 
-/// How a mode reads an original: what its header check refuses, and how its pixels are decoded.
-struct Reader {
-    inspect: fn(&[u8]) -> Result<draw::Header, Stop>,
-    decode: fn(&[u8], &draw::Header) -> Result<draw::Source, Stop>,
-}
-
-const DRAWING: Reader = Reader {
-    inspect: draw::inspect,
-    decode: draw::decode,
-};
-
-const CONVERTING: Reader = Reader {
-    inspect: convert::inspect,
-    decode: draw::decode_exact,
-};
-
 /// Reads and decodes an original when the limits allow it now; `alone` says its turn alone has come.
 /// The file's length is weighed before the file is read, its header before anything is decoded.
-fn load(source: &str, reader: &Reader, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
-    if !source.starts_with('/') {
+fn load(path: &str, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
+    if !path.starts_with('/') {
         return Err(refused("path_not_absolute"));
     }
     let unreadable = |e: std::io::Error| failed(format!("read: {e}"));
-    let file = std::fs::File::open(source).map_err(unreadable)?;
+    let file = std::fs::File::open(path).map_err(unreadable)?;
     let length = file.metadata().map_err(unreadable)?.len();
     if weigh(limits, length, None)? == Turn::Alone && !alone {
         return Ok(Loaded::Later);
@@ -208,91 +162,11 @@ fn load(source: &str, reader: &Reader, limits: &Limits, alone: bool) -> Result<L
     file.take(length)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
-    let header = (reader.inspect)(&bytes)?;
+    let header = convert::inspect(&bytes)?;
     if weigh(limits, length, Some(&header))? == Turn::Alone && !alone {
         return Ok(Loaded::Later);
     }
-    guarded(|| (reader.decode)(&bytes, &header)).map(|source| Loaded::Source(source, length))
-}
-
-/// Why each size of each job is not drawn; `None` while it still may be, and when it was.
-type Stops = Vec<Vec<Option<Stop>>>;
-
-/// Draws every size still wanted of the decoded originals (job number and pixels), all in parallel.
-fn draw_sizes(jobs: &[Job], sources: &[(usize, draw::Source)], stops: &mut Stops) {
-    let wanted: Vec<(usize, &draw::Source, usize)> = sources
-        .iter()
-        .flat_map(|(job, source)| {
-            let open = stops[*job].iter().enumerate();
-            open.filter(|(_, stop)| stop.is_none())
-                .map(move |(size, _)| (*job, source, size))
-        })
-        .collect();
-    let drawn: Vec<Option<Stop>> = wanted
-        .par_iter()
-        .map(|(job, source, size)| guarded(|| draw_size(source, &jobs[*job].sizes[*size])).err())
-        .collect();
-    for ((job, _, size), stop) in wanted.into_iter().zip(drawn) {
-        stops[job][size] = stop;
-    }
-}
-
-/// Decodes each original once, when at least one of its sizes passes its checks, and draws the sizes.
-/// `threads` originals are decoded at a time and their sizes drawn before the next ones are decoded;
-/// the originals that need more than their share of the memory budget follow one by one.
-fn run_jobs(jobs: &[Job], limits: &Limits, threads: usize) -> Vec<Outcome> {
-    let mut stops: Stops = jobs
-        .iter()
-        .map(|job| job.sizes.iter().map(|size| size.precheck().err()).collect())
-        .collect();
-    let stop_all = |stops: &mut Stops, job: usize, stop: &Stop| {
-        stops[job]
-            .iter_mut()
-            .filter(|s| s.is_none())
-            .for_each(|s| *s = Some(stop.clone()));
-    };
-    let numbers: Vec<usize> = (0..jobs.len())
-        .filter(|job| stops[*job].iter().any(Option::is_none))
-        .collect();
-    let mut later = Vec::new();
-    for group in numbers.chunks(threads.max(1)) {
-        let loaded: Vec<Result<Loaded, Stop>> = group
-            .par_iter()
-            .map(|job| load(&jobs[*job].source, &DRAWING, limits, false))
-            .collect();
-        let mut sources = Vec::new();
-        for (job, loaded) in group.iter().zip(loaded) {
-            match loaded {
-                Ok(Loaded::Source(source, _)) => sources.push((*job, source)),
-                Ok(Loaded::Later) => later.push(*job),
-                Err(stop) => stop_all(&mut stops, *job, &stop),
-            }
-        }
-        draw_sizes(jobs, &sources, &mut stops);
-    }
-    for job in later {
-        match load(&jobs[job].source, &DRAWING, limits, true) {
-            Ok(Loaded::Source(source, _)) => draw_sizes(jobs, &[(job, source)], &mut stops),
-            Ok(Loaded::Later) => stop_all(&mut stops, job, &refused("source_too_large")),
-            Err(stop) => stop_all(&mut stops, job, &stop),
-        }
-    }
-    jobs.iter()
-        .zip(stops)
-        .flat_map(|(job, stops)| {
-            job.sizes.iter().zip(stops).map(|(size, stop)| {
-                let (status, reason) = stop.map_or((Status::Ok, None), |(status, reason)| {
-                    (status, Some(reason))
-                });
-                Outcome {
-                    source: job.source.clone(),
-                    target: size.target.clone(),
-                    status,
-                    reason,
-                }
-            })
-        })
-        .collect()
+    guarded(|| source::decode(&bytes, &header)).map(|source| Loaded::Source(source, length))
 }
 
 /// One convert job when its original may be decoded now; `None` when it has to wait for its turn
@@ -308,7 +182,7 @@ fn convert_job(
         Ok(plan) => plan,
         Err(stop) => return Some(Err(stop.clone())),
     };
-    match load(&job.source, &CONVERTING, limits, alone) {
+    match load(&job.source, limits, alone) {
         Ok(Loaded::Source(source, bytes_in)) => Some(guarded(|| {
             convert::convert(plan, &source, bytes_in, Path::new(&job.target))
         })),
@@ -365,7 +239,7 @@ fn convert_jobs(jobs: &[ConvertJob], limits: &Limits) -> Vec<Converted> {
         .collect()
 }
 
-/// The job list of a mode from stdin.
+/// The job list from stdin.
 fn read_list<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     let mut input = String::new();
     std::io::stdin()
@@ -377,7 +251,7 @@ fn read_list<T: serde::de::DeserializeOwned>() -> Result<T, String> {
 /// Runs `work` on the worker threads the options allow and writes its results to stdout.
 fn report<T: serde::Serialize + Send>(
     options: &Options,
-    work: impl FnOnce(&Limits, usize) -> Vec<T> + Send,
+    work: impl FnOnce(&Limits) -> Vec<T> + Send,
 ) -> Result<(), String> {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let pool = rayon::ThreadPoolBuilder::new()
@@ -386,7 +260,7 @@ fn report<T: serde::Serialize + Send>(
         .map_err(|e| format!("thread pool: {e}"))?;
     let threads = pool.current_num_threads();
     let limits = Limits::new(options, threads);
-    let results = pool.install(|| work(&limits, threads));
+    let results = pool.install(|| work(&limits));
     let report = Report {
         version: env!("CARGO_PKG_VERSION"),
         results,
@@ -398,16 +272,9 @@ fn report<T: serde::Serialize + Send>(
         .map_err(|e| format!("result: {e}"))
 }
 
-fn run(options: &Options) -> Result<(), String> {
-    let list: JobList = read_list()?;
-    report(options, |limits, threads| {
-        run_jobs(&list.jobs, limits, threads)
-    })
-}
-
 fn run_convert(options: &Options) -> Result<(), String> {
     let list: ConvertList = read_list()?;
-    report(options, |limits, _| convert_jobs(&list.jobs, limits))
+    report(options, |limits| convert_jobs(&list.jobs, limits))
 }
 
 fn finish(outcome: Result<(), String>) -> ExitCode {
@@ -427,7 +294,6 @@ fn main() -> ExitCode {
             println!("rustprism {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some(Command::Run(options)) => finish(run(&options)),
         Some(Command::Convert(options)) => finish(run_convert(&options)),
         None => {
             eprintln!("{USAGE}");
@@ -449,8 +315,8 @@ mod tests {
         Limits::new(&options, threads)
     }
 
-    fn header(kind: draw::Kind, width: u32, height: u32, progressive: bool) -> draw::Header {
-        draw::Header {
+    fn header(kind: source::Kind, width: u32, height: u32, progressive: bool) -> source::Header {
+        source::Header {
             kind,
             width,
             height,
@@ -461,11 +327,27 @@ mod tests {
 
     #[test]
     fn the_defaults_are_the_documented_ones() {
-        let Some(Command::Run(options)) = parse_args(&[]) else {
-            unreachable!("no arguments is a run");
+        let Some(Command::Convert(options)) = parse_args(&["convert".to_owned()]) else {
+            unreachable!("the mode alone is a run");
         };
         assert_eq!(options.max_source_pixels, 64_000_000);
         assert_eq!(options.memory_budget, 1 << 30);
+    }
+
+    #[test]
+    fn a_mode_is_needed_and_the_version_is_asked_alone() {
+        let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        assert!(parse_args(&[]).is_none());
+        assert!(parse_args(&args(&["--threads", "2"])).is_none());
+        assert!(parse_args(&args(&["draw"])).is_none());
+        assert!(matches!(
+            parse_args(&args(&["--version"])),
+            Some(Command::Version)
+        ));
+        assert!(matches!(
+            parse_args(&args(&["convert", "--threads", "2"])),
+            Some(Command::Convert(Options { threads: 2, .. }))
+        ));
     }
 
     #[test]
@@ -480,9 +362,13 @@ mod tests {
     #[test]
     fn the_pixel_cap_can_be_lowered_and_not_raised() {
         let cap = |value: &str| {
-            let args = ["--max-source-pixels".to_owned(), value.to_owned()];
+            let args = [
+                "convert".to_owned(),
+                "--max-source-pixels".to_owned(),
+                value.to_owned(),
+            ];
             match parse_args(&args) {
-                Some(Command::Run(options)) => Some(options.max_source_pixels),
+                Some(Command::Convert(options)) => Some(options.max_source_pixels),
                 _ => None,
             }
         };
@@ -496,14 +382,14 @@ mod tests {
     #[test]
     fn more_pixels_than_the_cap_is_refused_whatever_the_budget() {
         let limits = limits(1_000_000, u64::MAX, 1);
-        let at_cap = header(draw::Kind::Jpeg, 1000, 1000, false);
-        let over = header(draw::Kind::Jpeg, 1000, 1001, false);
+        let at_cap = header(source::Kind::Jpeg, 1000, 1000, false);
+        let over = header(source::Kind::Jpeg, 1000, 1001, false);
         assert_eq!(weigh(&limits, 10, Some(&at_cap)), Ok(Turn::Now));
         assert_eq!(
             weigh(&limits, 10, Some(&over)),
             Err(refused("source_too_large"))
         );
-        let largest = header(draw::Kind::Png, u32::MAX, u32::MAX, false);
+        let largest = header(source::Kind::Png, u32::MAX, u32::MAX, false);
         assert_eq!(
             weigh(&limits, 10, Some(&largest)),
             Err(refused("source_too_large"))
@@ -515,11 +401,11 @@ mod tests {
         // Four threads share 4,000,000 bytes: 1,000,000 each.
         let limits = limits(64_000_000, 4_000_000, 4);
         // 500 x 600 baseline JPEG: 900,000 bytes of pixels and a 100,000 byte file fit exactly.
-        let fits = header(draw::Kind::Jpeg, 500, 600, false);
+        let fits = header(source::Kind::Jpeg, 500, 600, false);
         assert_eq!(weigh(&limits, 100_000, Some(&fits)), Ok(Turn::Now));
         assert_eq!(weigh(&limits, 100_001, Some(&fits)), Ok(Turn::Alone));
         // The same picture stored progressively also needs its coefficients.
-        let progressive = header(draw::Kind::Jpeg, 500, 600, true);
+        let progressive = header(source::Kind::Jpeg, 500, 600, true);
         assert_eq!(weigh(&limits, 100_000, Some(&progressive)), Ok(Turn::Alone));
         // A file is weighed by its length before it is read.
         assert_eq!(weigh(&limits, 1_000_000, None), Ok(Turn::Now));
@@ -534,14 +420,14 @@ mod tests {
     #[test]
     fn decoding_is_weighed_by_type() {
         let pixels = 1000 * 1000;
-        let png = header(draw::Kind::Png, 1000, 1000, false);
-        let alpha = draw::Header { alpha: true, ..png };
+        let png = header(source::Kind::Png, 1000, 1000, false);
+        let alpha = source::Header { alpha: true, ..png };
         assert_eq!(
-            header(draw::Kind::Jpeg, 1000, 1000, false).decode_bytes(),
+            header(source::Kind::Jpeg, 1000, 1000, false).decode_bytes(),
             3 * pixels
         );
         assert_eq!(
-            header(draw::Kind::Jpeg, 1000, 1000, true).decode_bytes(),
+            header(source::Kind::Jpeg, 1000, 1000, true).decode_bytes(),
             9 * pixels
         );
         assert_eq!(png.decode_bytes(), 4 * pixels);

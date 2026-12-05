@@ -366,6 +366,16 @@ fn assert_converted(name: &str, bytes: &[u8]) {
 }
 
 #[test]
+fn prints_its_version() {
+    let (code, stdout) = run_with(&["--version"], "umask 0002", "");
+    assert_eq!(code, 0);
+    assert_eq!(
+        stdout.trim(),
+        format!("rustprism {}", env!("CARGO_PKG_VERSION"))
+    );
+}
+
+#[test]
 fn a_bad_job_list_exits_with_two_and_an_empty_one_gives_no_results() {
     assert_eq!(run_with(&["convert"], "umask 0002", "not json").0, 2);
     assert_eq!(
@@ -373,6 +383,11 @@ fn a_bad_job_list_exits_with_two_and_an_empty_one_gives_no_results() {
         2
     );
     assert_eq!(run_with(&["convert", "--bogus"], "umask 0002", "").0, 2);
+    assert_eq!(
+        run_with(&[], "umask 0002", r#"{"jobs":[]}"#).0,
+        2,
+        "a mode is needed"
+    );
     assert_eq!(
         run_with(&["--threads", "2", "convert"], "umask 0002", "").0,
         2,
@@ -496,18 +511,10 @@ fn a_png_with_alpha_keeps_it_in_both_formats() {
         png_bytes(DynamicImage::ImageRgba8(cut_out(120, 60))),
     )
     .expect("write");
-    for (format, width, size) in [
-        ("avif", None, (120, 60)),
-        ("webp", None, (120, 60)),
-        ("avif", Some(60), (60, 30)),
-        ("webp", Some(60), (60, 30)),
-    ] {
-        let target = dir.path(&format!("cut.{}.{format}", size.0));
-        let mut wanted = job(&source, &target, format);
-        if let Some(width) = width {
-            wanted = with(wanted, "width", json!(width));
-        }
-        let got = results(&[wanted]);
+    for format in ["avif", "webp"] {
+        let size = (120, 60);
+        let target = dir.path(&format!("cut.{format}"));
+        let got = results(&[job(&source, &target, format)]);
         assert_eq!(got[0]["status"], "ok", "{}", got[0]);
         let copy = decode(&target);
         assert_eq!((copy.width, copy.height), size, "{target}");
@@ -540,66 +547,6 @@ fn a_png_whose_alpha_channel_is_fully_opaque_gets_no_alpha_channel() {
         assert_eq!(got[0]["status"], "ok", "{}", got[0]);
         assert!(!decode(&target).alpha, "{target}");
     }
-}
-
-#[test]
-fn a_width_scales_down_with_the_ratio_kept_and_never_enlarges() {
-    let dir = Dir::new();
-    let source = dir.path("halves.png");
-    let halves = RgbImage::from_fn(320, 240, |x, _| {
-        if x < 160 {
-            Rgb([200, 30, 30])
-        } else {
-            Rgb([30, 30, 200])
-        }
-    });
-    fs::write(&source, png_bytes(DynamicImage::ImageRgb8(halves))).expect("write");
-    for format in ["avif", "webp"] {
-        for (width, size) in [
-            (160, (160, 120)),
-            (100, (100, 75)),
-            (33, (33, 25)),
-            (1, (1, 1)),
-            (320, (320, 240)),
-            (1000, (320, 240)),
-        ] {
-            let target = dir.path(&format!("halves.{width}.{format}"));
-            let wanted = with(job(&source, &target, format), "width", json!(width));
-            let got = results(&[with(wanted, "min_saving_percent", json!(0))]);
-            assert_eq!(got[0]["status"], "ok", "{}", got[0]);
-            assert_eq!(got[0]["width"], size.0, "{}", got[0]);
-            assert_eq!(got[0]["height"], size.1, "{}", got[0]);
-            let copy = decode(&target);
-            assert_eq!((copy.width, copy.height), size, "{target}");
-            if size.0 >= 33 {
-                let (left, right) = (
-                    copy.at(size.0 / 4, size.1 / 2),
-                    copy.at(size.0 * 3 / 4, size.1 / 2),
-                );
-                assert!(near(&left[..3], &[200, 30, 30], 12), "{target}: {left:?}");
-                assert!(near(&right[..3], &[30, 30, 200], 12), "{target}: {right:?}");
-            }
-        }
-        for width in [0, -5] {
-            let target = dir.path("refused");
-            let got = results(&[with(job(&source, &target, format), "width", json!(width))]);
-            assert_eq!(got[0]["status"], "refused", "{}", got[0]);
-            assert_eq!(got[0]["reason"], "invalid_dimensions", "{}", got[0]);
-            assert!(!Path::new(&target).exists());
-        }
-    }
-    // A tall picture keeps at least one pixel of height.
-    let thin = dir.path("thin.png");
-    fs::write(&thin, png_bytes(DynamicImage::ImageRgb8(photo(300, 2)))).expect("write");
-    let target = dir.path("thin.webp");
-    let wanted = with(job(&thin, &target, "webp"), "width", json!(10));
-    let got = results(&[with(wanted, "min_saving_percent", json!(0))]);
-    assert_eq!(
-        (got[0]["width"].as_u64(), got[0]["height"].as_u64()),
-        (Some(10), Some(1)),
-        "{}",
-        got[0]
-    );
 }
 
 #[test]
@@ -686,6 +633,10 @@ fn job_fields_that_cannot_be_honoured_are_refused() {
             with(job(&jpeg, &target, "webp"), "rotate", json!(90)),
             "unknown_field:rotate",
         ),
+        (
+            with(job(&jpeg, &target, "webp"), "width", json!(90)),
+            "unknown_field:width",
+        ),
     ];
     for (wanted, reason) in cases {
         let got = results(&[wanted]);
@@ -742,7 +693,7 @@ fn a_source_that_is_already_webp_or_avif_is_refused() {
 }
 
 #[test]
-fn sources_that_are_not_drawn_are_not_converted_either() {
+fn sources_that_are_not_decoded_here_are_not_converted() {
     let png = png_bytes(DynamicImage::ImageRgb8(photo(32, 24)));
     let animated = png_with(&png, &[png_chunk(b"acTL", &[0, 0, 0, 2, 0, 0, 0, 0])]);
     assert_stopped("animated.png", &animated, "refused", "animated");
@@ -1056,7 +1007,7 @@ fn the_same_job_gives_the_same_bytes_every_time_and_on_any_number_of_threads() {
         for (source, from) in [(&jpeg, "jpg"), (&cut, "png")] {
             for format in ["avif", "webp"] {
                 let target = dir.path(&format!("{round}.{from}.{format}"));
-                jobs.push(with(job(source, &target, format), "width", json!(90)));
+                jobs.push(job(source, &target, format));
             }
         }
         let got = results_with(&["--threads", threads], &jobs);
@@ -1149,13 +1100,12 @@ fn the_pixel_cap_is_an_option_and_a_copy_wider_than_webp_allows_is_refused() {
     let wide = dir.path("wide.png");
     let strip = RgbImage::from_pixel(16_384, 2, Rgb([90, 120, 150]));
     fs::write(&wide, png_bytes(DynamicImage::ImageRgb8(strip))).expect("write");
+    let fits = dir.path("fits.png");
+    let strip = RgbImage::from_pixel(16_383, 2, Rgb([90, 120, 150]));
+    fs::write(&fits, png_bytes(DynamicImage::ImageRgb8(strip))).expect("write");
     let got = results(&[
         job(&wide, &dir.path("wide.webp"), "webp"),
-        with(
-            job(&wide, &dir.path("fits.webp"), "webp"),
-            "width",
-            json!(16_383),
-        ),
+        job(&fits, &dir.path("fits.webp"), "webp"),
     ]);
     assert_eq!(got[0]["status"], "refused", "{}", got[0]);
     assert_eq!(got[0]["reason"], "output_too_large", "{}", got[0]);

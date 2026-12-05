@@ -1,10 +1,10 @@
 [package]
 name = "rustprism"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "Resized catalog pictures for Magento, drawn from a job list with the geometry of the core image adapter"
+description = "AVIF and WebP copies of pictures, written from a job list"
 
 [[bin]]
 name = "rustprism"
@@ -12,12 +12,10 @@ path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
-# The libjpeg-family encoder, compiled into the binary. Only its libjpeg-compatible settings are used.
+# The libjpeg-family decoder, compiled into the binary.
 mozjpeg = "0.10"
-# The deflate implementation that packs as the zlib library does, which the adapter's PNG encoder uses:
-# the default implementation of this crate writes highly repetitive pictures about a fifth larger.
+# Unpacks the colour profile a PNG carries.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
-crc32fast = "1"
 # The AVIF encoder, without its own thread pool: one encoder thread per job, the jobs side by side.
 ravif = { version = "0.12", default-features = false, features = ["asm"] }
 # The pixel types the AVIF encoder takes, to hand it the decoded bytes without a copy.
@@ -33,6 +31,8 @@ serde_json = "1"
 # that share no code with the encoders.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 avif-decode = { version = "3", default-features = false }
+# The checksum of a PNG header a test rewrites.
+crc32fast = "1"
 
 [lints.rust]
 unsafe_code = "forbid"
