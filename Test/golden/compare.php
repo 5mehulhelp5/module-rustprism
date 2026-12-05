@@ -10,10 +10,12 @@
  * chroma sampling; PNG with the same colour type and interlacing; file size from -40 % to +15 %.
  * A size the Rust side refuses is listed and not compared: the caller draws it with its own image code.
  *
- * The check outside the picture area is literal: every frame pixel of the decoded files. A JPEG is
- * compared after decoding, where the blocks that hold both picture and frame carry the picture's
- * rounding into the frame; the column "far" shows, for information only, the largest difference in
- * frame pixels of 16 x 16 blocks that hold no picture pixel.
+ * The check outside the picture area is literal: every frame pixel of the decoded files ("frame", the
+ * largest difference). A JPEG is compared after decoding, where the blocks next to the picture carry
+ * the picture's rounding into the frame. For information only, three more columns split a JPEG's frame
+ * by distance from the picture area: "far" is the largest difference 8 pixels or more away, "near" and
+ * "near99" are the largest difference and the 99th percentile within 8 pixels (per pixel, its worst
+ * channel).
  */
 declare(strict_types=1);
 
@@ -87,26 +89,54 @@ function inside(string $a, string $b, int $width, array $rect): array
     return [$worstMean, $worstP99];
 }
 
-/** Largest difference, over all channels, of the pixels outside the rectangle `keep`. */
-function outside(string $a, string $b, int $width, int $height, array $keep): int
+/**
+ * Differences of the frame pixels (those outside the picture rectangle), each pixel by its worst channel:
+ * [largest anywhere, largest `margin` pixels or more from the picture, largest nearer than that, 99th
+ * percentile nearer than that].
+ */
+function frame(string $a, string $b, int $width, int $height, array $picture, int $margin): array
 {
-    $max = 0;
+    [$px, $py, $pw, $ph] = $picture;
+    $far = 0;
+    $near = array_fill(0, 256, 0);
+    $nearCount = 0;
     for ($y = 0; $y < $height; $y++) {
         $rowA = substr($a, $y * $width * 4, $width * 4);
         $rowB = substr($b, $y * $width * 4, $width * 4);
-        if ($rowA === $rowB) {
+        $inRows = $y >= $py && $y < $py + $ph;
+        $nearRows = $y >= $py - $margin && $y < $py + $ph + $margin;
+        if ($rowA === $rowB && !$nearRows) {
             continue;
         }
         for ($x = 0; $x < $width; $x++) {
-            if ($x >= $keep[0] && $x < $keep[0] + $keep[2] && $y >= $keep[1] && $y < $keep[1] + $keep[3]) {
+            if ($inRows && $x >= $px && $x < $px + $pw) {
                 continue;
             }
+            $difference = 0;
             for ($c = 0; $c < 4; $c++) {
-                $max = max($max, abs(ord($rowA[$x * 4 + $c]) - ord($rowB[$x * 4 + $c])));
+                $difference = max($difference, abs(ord($rowA[$x * 4 + $c]) - ord($rowB[$x * 4 + $c])));
+            }
+            if ($nearRows && $x >= $px - $margin && $x < $px + $pw + $margin) {
+                $near[$difference]++;
+                $nearCount++;
+            } else {
+                $far = max($far, $difference);
             }
         }
     }
-    return $max;
+    $nearMax = 0;
+    $nearP99 = 0;
+    $seen = 0;
+    foreach ($near as $difference => $n) {
+        if ($n > 0) {
+            $nearMax = $difference;
+        }
+        if ($seen < 0.99 * $nearCount && $seen + $n >= 0.99 * $nearCount) {
+            $nearP99 = $difference;
+        }
+        $seen += $n;
+    }
+    return [max($far, $nearMax), $far, $nearMax, $nearP99];
 }
 
 $gd = json_decode((string)file_get_contents($argv[1]), true, 16, JSON_THROW_ON_ERROR)['results'];
@@ -129,12 +159,12 @@ foreach ($gd as $i => $core) {
     $name = basename($core['target']);
     if ($ours['status'] !== 'ok') {
         $refused++;
-        $rows[] = [$name, '-', '-', '-', '-', '-', '-', $ours['status'] . ': ' . ($ours['reason'] ?? ''), $core['status'] === 'ok' ? 'core draws it' : 'core: ' . $core['status']];
+        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', $ours['status'] . ': ' . ($ours['reason'] ?? ''), $core['status'] === 'ok' ? 'core draws it' : 'core: ' . $core['status']];
         continue;
     }
     if ($core['status'] !== 'ok') {
         $broken++;
-        $rows[] = [$name, '-', '-', '-', '-', '-', '-', 'drawn where core fails', 'FAIL'];
+        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', 'drawn where core fails', 'FAIL'];
         continue;
     }
     $compared++;
@@ -145,31 +175,24 @@ foreach ($gd as $i => $core) {
     $ratio = filesize($ours['target']) / filesize($core['target']);
     if ([$width, $height] !== [$ourWidth, $ourHeight]) {
         $broken++;
-        $rows[] = [$name, "{$width}x{$height} != {$ourWidth}x{$ourHeight}", '-', '-', '-', '-', sprintf('%.2f', $ratio), $formatB, 'FAIL'];
+        $rows[] = [$name, "{$width}x{$height} != {$ourWidth}x{$ourHeight}", '-', '-', '-', '-', '-', '-', sprintf('%.2f', $ratio), $formatB, 'FAIL'];
         continue;
     }
     $picture = [$core['dst_x'], $core['dst_y'], $core['dst_width'], $core['dst_height']];
     [$mean, $p99] = inside($a, $b, $width, $picture);
     $jpeg = str_starts_with($formatA, 'jpeg');
-    $blocks = $picture;
-    if ($jpeg) {
-        $left = intdiv($picture[0], 16) * 16;
-        $top = intdiv($picture[1], 16) * 16;
-        $blocks = [$left, $top, intdiv($picture[0] + $picture[2] + 15, 16) * 16 - $left, intdiv($picture[1] + $picture[3] + 15, 16) * 16 - $top];
-    }
-    $frame = outside($a, $b, $width, $height, $picture);
-    $far = $jpeg ? outside($a, $b, $width, $height, $blocks) : $frame;
+    [$frame, $far, $near, $near99] = frame($a, $b, $width, $height, $picture, 8);
     $ok = $mean <= MEAN_LIMIT && $p99 <= P99_LIMIT && $frame === 0 && $formatA === $formatB
         && (!$jpeg || str_starts_with($formatB, 'jpeg progressive')) && $ratio >= SIZE_LOW && $ratio <= SIZE_HIGH;
     $broken += $ok ? 0 : 1;
     $meanSum += $mean;
     $meanMax = max($meanMax, $mean);
     $p99Max = max($p99Max, $p99);
-    $rows[] = [$name, "{$width}x{$height}", sprintf('%.2f', $mean), (string)$p99, (string)$frame, $jpeg ? (string)$far : '-', sprintf('%.2f', $ratio), $formatB . ($formatA === $formatB ? '' : " (core: $formatA)"), $ok ? 'ok' : 'FAIL'];
+    $rows[] = [$name, "{$width}x{$height}", sprintf('%.2f', $mean), (string)$p99, (string)$frame, $jpeg ? (string)$far : '-', $jpeg ? (string)$near : '-', $jpeg ? (string)$near99 : '-', sprintf('%.2f', $ratio), $formatB . ($formatA === $formatB ? '' : " (core: $formatA)"), $ok ? 'ok' : 'FAIL'];
 }
 
 if (!$summary) {
-    array_unshift($rows, ['size', 'dimensions', 'mean', 'p99', 'frame', 'far', 'bytes', 'format', 'verdict']);
+    array_unshift($rows, ['size', 'dimensions', 'mean', 'p99', 'frame', 'far', 'near', 'near99', 'bytes', 'format', 'verdict']);
     $widths = [];
     foreach ($rows as $row) {
         foreach ($row as $c => $cell) {
