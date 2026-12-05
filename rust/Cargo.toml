@@ -18,13 +18,21 @@ mozjpeg = "0.10"
 # the default implementation of this crate writes highly repetitive pictures about a fifth larger.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
+# The AVIF encoder, without its own thread pool: one encoder thread per job, the jobs side by side.
+ravif = { version = "0.12", default-features = false, features = ["asm"] }
+# The pixel types the AVIF encoder takes, to hand it the decoded bytes without a copy.
+rgb = "0.8"
+# The WebP library, compiled into the binary.
+webp = { version = "0.3", default-features = false }
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [dev-dependencies]
-# The tests write and read JPEG with a second, independent codec.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# The tests write and read JPEG with a second, independent codec, and read WebP and AVIF with decoders
+# that share no code with the encoders.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+avif-decode = { version = "3", default-features = false }
 
 [lints.rust]
 unsafe_code = "forbid"
@@ -33,6 +41,10 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+# The tests run the real encoders, which are far too slow unoptimized; this crate's own code stays as it is.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = true

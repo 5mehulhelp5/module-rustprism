@@ -285,12 +285,24 @@ pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
     })
 }
 
+/// Decodes an original once for drawing: the pixels of `decode_exact`, with an alpha channel stored
+/// the adapter's way.
+pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
+    let mut source = decode_exact(bytes, header)?;
+    if source.alpha {
+        for p in source.pixels.as_chunks_mut::<4>().0 {
+            p[3] = gd_alpha(p[3]);
+        }
+    }
+    Ok(source)
+}
+
 /// Decodes an original once; the caller has weighed `header` (from `inspect`) against its limits.
 /// Orientation tags and colour profiles are left unapplied, as the adapter leaves them. A JPEG is read
 /// by the same JPEG library family the adapter uses, with its default settings, into RGB; a PNG keeps
-/// its alpha channel, stored the adapter's way. A decoder that finds another size than the header
-/// gave stops before it takes memory for the pixels.
-pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
+/// its alpha channel as the file has it. A decoder that finds another size than the header gave
+/// stops before it takes memory for the pixels.
+pub fn decode_exact(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
     let (kind, alpha) = (header.kind, header.alpha);
     let size = (header.width, header.height);
     let other_size = || failed("decode: unexpected picture size");
@@ -315,11 +327,7 @@ pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
                     image.into_rgb8().into_raw()
                 }
                 (image @ (DynamicImage::ImageLumaA8(_) | DynamicImage::ImageRgba8(_)), true) => {
-                    let mut pixels = image.into_rgba8().into_raw();
-                    for p in pixels.as_chunks_mut::<4>().0 {
-                        p[3] = gd_alpha(p[3]);
-                    }
-                    pixels
+                    image.into_rgba8().into_raw()
                 }
                 _ => return Err(refused("pixel_format")),
             }
@@ -414,6 +422,7 @@ fn channel(value: f32, max: f32) -> u8 {
 /// enlarging: every output pixel is the mean of the source area it covers. With an alpha channel
 /// (`alpha`, four bytes per pixel) the colours are weighted by opacity, the alpha is averaged in the
 /// adapter's 7-bit scale, and a pixel whose whole area is fully transparent comes out black.
+/// The rows are shared out over the worker threads.
 pub fn area_resize(
     src: &[u8],
     src_width: usize,
@@ -421,6 +430,31 @@ pub fn area_resize(
     alpha: bool,
     width: usize,
     height: usize,
+) -> Vec<u8> {
+    area_resize_on(src, src_width, src_height, alpha, width, height, true)
+}
+
+/// `area_resize` with every row scaled by the calling thread, for a caller that runs whole jobs side
+/// by side and must not be handed another job while it waits for its rows.
+pub fn area_resize_in_this_thread(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    alpha: bool,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    area_resize_on(src, src_width, src_height, alpha, width, height, false)
+}
+
+fn area_resize_on(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    alpha: bool,
+    width: usize,
+    height: usize,
+    shared_out: bool,
 ) -> Vec<u8> {
     let bytes = if alpha { 4 } else { 3 };
     // Per pixel between the two passes: three colour sums, then for alpha the 7-bit alpha and the opacity.
@@ -430,68 +464,76 @@ pub fn area_resize(
     // Rows first: a source row enters whole into the one or two output rows it belongs to, which the
     // compiler turns into wide arithmetic. The columns are then reduced on that single row of sums.
     let mut scaled = vec![0u8; width * height * bytes];
-    scaled
-        .par_chunks_mut(width * bytes)
-        .zip(&rows)
-        .for_each(|(out, (first, shares))| {
-            let mut tall = vec![0f32; src_width * sums];
-            for (line, share) in src[first * src_width * bytes..]
-                .chunks_exact(src_width * bytes)
-                .zip(shares)
-            {
-                if alpha {
-                    for (acc, p) in tall
-                        .as_chunks_mut::<5>()
-                        .0
-                        .iter_mut()
-                        .zip(line.as_chunks::<4>().0)
-                    {
-                        let stored = 127.0 - f32::from(p[3] >> 1);
-                        let opacity = (127.0 - stored) * share;
-                        acc[0] += f32::from(p[0]) * opacity;
-                        acc[1] += f32::from(p[1]) * opacity;
-                        acc[2] += f32::from(p[2]) * opacity;
-                        acc[3] += stored * share;
-                        acc[4] += opacity;
+    let scale_row = |(out, (first, shares)): (&mut [u8], &(usize, Vec<f32>))| {
+        let mut tall = vec![0f32; src_width * sums];
+        for (line, share) in src[first * src_width * bytes..]
+            .chunks_exact(src_width * bytes)
+            .zip(shares)
+        {
+            if alpha {
+                for (acc, p) in tall
+                    .as_chunks_mut::<5>()
+                    .0
+                    .iter_mut()
+                    .zip(line.as_chunks::<4>().0)
+                {
+                    let stored = 127.0 - f32::from(p[3] >> 1);
+                    let opacity = (127.0 - stored) * share;
+                    acc[0] += f32::from(p[0]) * opacity;
+                    acc[1] += f32::from(p[1]) * opacity;
+                    acc[2] += f32::from(p[2]) * opacity;
+                    acc[3] += stored * share;
+                    acc[4] += opacity;
+                }
+            } else {
+                tall.iter_mut()
+                    .zip(line)
+                    .for_each(|(acc, v)| *acc += f32::from(*v) * share);
+            }
+        }
+        for (out, (first, shares)) in out.chunks_exact_mut(bytes).zip(&columns) {
+            let mut acc = [0f32; 5];
+            for (sums_here, share) in tall[first * sums..].chunks_exact(sums).zip(shares) {
+                acc.iter_mut()
+                    .zip(sums_here)
+                    .for_each(|(a, v)| *a += v * share);
+            }
+            if alpha {
+                let opacity = acc[4];
+                let colour = |sum: f32| {
+                    if opacity == 0.0 {
+                        0
+                    } else {
+                        channel(sum / opacity, 255.0)
                     }
-                } else {
-                    tall.iter_mut()
-                        .zip(line)
-                        .for_each(|(acc, v)| *acc += f32::from(*v) * share);
-                }
+                };
+                let stored = channel(acc[3], 127.0);
+                out.copy_from_slice(&[
+                    colour(acc[0]),
+                    colour(acc[1]),
+                    colour(acc[2]),
+                    255 - ((stored << 1) + (stored >> 6)),
+                ]);
+            } else {
+                out.copy_from_slice(&[
+                    channel(acc[0], 255.0),
+                    channel(acc[1], 255.0),
+                    channel(acc[2], 255.0),
+                ]);
             }
-            for (out, (first, shares)) in out.chunks_exact_mut(bytes).zip(&columns) {
-                let mut acc = [0f32; 5];
-                for (sums_here, share) in tall[first * sums..].chunks_exact(sums).zip(shares) {
-                    acc.iter_mut()
-                        .zip(sums_here)
-                        .for_each(|(a, v)| *a += v * share);
-                }
-                if alpha {
-                    let opacity = acc[4];
-                    let colour = |sum: f32| {
-                        if opacity == 0.0 {
-                            0
-                        } else {
-                            channel(sum / opacity, 255.0)
-                        }
-                    };
-                    let stored = channel(acc[3], 127.0);
-                    out.copy_from_slice(&[
-                        colour(acc[0]),
-                        colour(acc[1]),
-                        colour(acc[2]),
-                        255 - ((stored << 1) + (stored >> 6)),
-                    ]);
-                } else {
-                    out.copy_from_slice(&[
-                        channel(acc[0], 255.0),
-                        channel(acc[1], 255.0),
-                        channel(acc[2], 255.0),
-                    ]);
-                }
-            }
-        });
+        }
+    };
+    if shared_out {
+        scaled
+            .par_chunks_mut(width * bytes)
+            .zip(&rows)
+            .for_each(scale_row);
+    } else {
+        scaled
+            .chunks_mut(width * bytes)
+            .zip(&rows)
+            .for_each(scale_row);
+    }
     scaled
 }
 

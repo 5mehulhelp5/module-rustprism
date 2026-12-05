@@ -8,9 +8,15 @@
 //! "refused" | "failed","reason":…}]}`, one entry per size in input order. A refused or failed size
 //! writes no file; the caller draws it with its own image code.
 //!
+//! `rustprism convert` reads another job list, `{"jobs":[{"source":"/abs/original","target":
+//! "/abs/copy.avif","format":"avif"}]}`, and writes an AVIF or WebP copy of each original, kept only
+//! when it is smaller than the original by a wanted share; its results add `not_smaller` and the
+//! byte counts and size of the copy.
+//!
 //! Exit status: 0 when the list was processed (whatever the single results), 2 on a usage error or
 //! an unreadable job list.
 
+mod convert;
 mod draw;
 mod job;
 
@@ -21,9 +27,12 @@ use std::process::ExitCode;
 
 use rayon::prelude::*;
 
-use job::{Job, JobList, Outcome, Report, Size, Status, Stop, failed, refused};
+use job::{
+    ConvertJob, ConvertList, Converted, Job, JobList, Outcome, Report, Size, Status, Stop, failed,
+    refused,
+};
 
-const USAGE: &str = "usage: rustprism [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json\n       rustprism --version";
+const USAGE: &str = "usage: rustprism [convert] [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json\n       rustprism --version";
 
 /// An original with more pixels than this is left to the caller's own image code: 64 million pixels
 /// decode to 192 MB of RGB. The caller can lower the cap, not raise it.
@@ -41,9 +50,21 @@ struct Options {
 enum Command {
     Version,
     Run(Options),
+    Convert(Options),
 }
 
+/// The mode is the first argument: `convert`, or none for drawing.
 fn parse_args(args: &[String]) -> Option<Command> {
+    match args.split_first() {
+        Some((mode, rest)) if mode == "convert" => match parse_options(rest)? {
+            Command::Run(options) => Some(Command::Convert(options)),
+            other => Some(other),
+        },
+        _ => parse_options(args),
+    }
+}
+
+fn parse_options(args: &[String]) -> Option<Command> {
     let mut options = Options {
         threads: 0,
         max_source_pixels: MAX_SOURCE_PIXELS,
@@ -149,20 +170,36 @@ fn guarded<T>(work: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(failed("internal error")))
 }
 
-/// An original, decoded, or put off until it can be decoded alone.
+/// An original, decoded, with the length of its file, or put off until it can be decoded alone.
 enum Loaded {
-    Source(draw::Source),
+    Source(draw::Source, u64),
     Later,
 }
 
+/// How a mode reads an original: what its header check refuses, and how its pixels are decoded.
+struct Reader {
+    inspect: fn(&[u8]) -> Result<draw::Header, Stop>,
+    decode: fn(&[u8], &draw::Header) -> Result<draw::Source, Stop>,
+}
+
+const DRAWING: Reader = Reader {
+    inspect: draw::inspect,
+    decode: draw::decode,
+};
+
+const CONVERTING: Reader = Reader {
+    inspect: convert::inspect,
+    decode: draw::decode_exact,
+};
+
 /// Reads and decodes an original when the limits allow it now; `alone` says its turn alone has come.
 /// The file's length is weighed before the file is read, its header before anything is decoded.
-fn load(job: &Job, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
-    if !job.source.starts_with('/') {
+fn load(source: &str, reader: &Reader, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
+    if !source.starts_with('/') {
         return Err(refused("path_not_absolute"));
     }
     let unreadable = |e: std::io::Error| failed(format!("read: {e}"));
-    let file = std::fs::File::open(&job.source).map_err(unreadable)?;
+    let file = std::fs::File::open(source).map_err(unreadable)?;
     let length = file.metadata().map_err(unreadable)?.len();
     if weigh(limits, length, None)? == Turn::Alone && !alone {
         return Ok(Loaded::Later);
@@ -171,11 +208,11 @@ fn load(job: &Job, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
     file.take(length)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
-    let header = draw::inspect(&bytes)?;
+    let header = (reader.inspect)(&bytes)?;
     if weigh(limits, length, Some(&header))? == Turn::Alone && !alone {
         return Ok(Loaded::Later);
     }
-    guarded(|| draw::decode(&bytes, &header)).map(Loaded::Source)
+    guarded(|| (reader.decode)(&bytes, &header)).map(|source| Loaded::Source(source, length))
 }
 
 /// Why each size of each job is not drawn; `None` while it still may be, and when it was.
@@ -221,12 +258,12 @@ fn run_jobs(jobs: &[Job], limits: &Limits, threads: usize) -> Vec<Outcome> {
     for group in numbers.chunks(threads.max(1)) {
         let loaded: Vec<Result<Loaded, Stop>> = group
             .par_iter()
-            .map(|job| load(&jobs[*job], limits, false))
+            .map(|job| load(&jobs[*job].source, &DRAWING, limits, false))
             .collect();
         let mut sources = Vec::new();
         for (job, loaded) in group.iter().zip(loaded) {
             match loaded {
-                Ok(Loaded::Source(source)) => sources.push((*job, source)),
+                Ok(Loaded::Source(source, _)) => sources.push((*job, source)),
                 Ok(Loaded::Later) => later.push(*job),
                 Err(stop) => stop_all(&mut stops, *job, &stop),
             }
@@ -234,8 +271,8 @@ fn run_jobs(jobs: &[Job], limits: &Limits, threads: usize) -> Vec<Outcome> {
         draw_sizes(jobs, &sources, &mut stops);
     }
     for job in later {
-        match load(&jobs[job], limits, true) {
-            Ok(Loaded::Source(source)) => draw_sizes(jobs, &[(job, source)], &mut stops),
+        match load(&jobs[job].source, &DRAWING, limits, true) {
+            Ok(Loaded::Source(source, _)) => draw_sizes(jobs, &[(job, source)], &mut stops),
             Ok(Loaded::Later) => stop_all(&mut stops, job, &refused("source_too_large")),
             Err(stop) => stop_all(&mut stops, job, &stop),
         }
@@ -258,13 +295,90 @@ fn run_jobs(jobs: &[Job], limits: &Limits, threads: usize) -> Vec<Outcome> {
         .collect()
 }
 
-fn run(options: &Options) -> Result<(), String> {
+/// One convert job when its original may be decoded now; `None` when it has to wait for its turn
+/// alone. The original is read, scaled and encoded by the calling thread, so a worker thread holds
+/// one decoded original at a time.
+fn convert_job(
+    job: &ConvertJob,
+    plan: &Result<convert::Plan, Stop>,
+    limits: &Limits,
+    alone: bool,
+) -> Option<Result<convert::Done, Stop>> {
+    let plan = match plan {
+        Ok(plan) => plan,
+        Err(stop) => return Some(Err(stop.clone())),
+    };
+    match load(&job.source, &CONVERTING, limits, alone) {
+        Ok(Loaded::Source(source, bytes_in)) => Some(guarded(|| {
+            convert::convert(plan, &source, bytes_in, Path::new(&job.target))
+        })),
+        Ok(Loaded::Later) if alone => Some(Err(refused("source_too_large"))),
+        Ok(Loaded::Later) => None,
+        Err(stop) => Some(Err(stop)),
+    }
+}
+
+/// Converts every job, as many at a time as there are threads; the originals that need more than
+/// their share of the memory budget follow one by one.
+fn convert_jobs(jobs: &[ConvertJob], limits: &Limits) -> Vec<Converted> {
+    let plans: Vec<Result<convert::Plan, Stop>> = jobs.iter().map(ConvertJob::plan).collect();
+    let mut done: Vec<Option<Result<convert::Done, Stop>>> = jobs
+        .par_iter()
+        .zip(&plans)
+        .map(|(job, plan)| convert_job(job, plan, limits, false))
+        .collect();
+    for ((job, plan), done) in jobs.iter().zip(&plans).zip(&mut done) {
+        if done.is_none() {
+            *done = convert_job(job, plan, limits, true);
+        }
+    }
+    jobs.iter()
+        .zip(done)
+        .map(|(job, done)| {
+            let mut result = Converted {
+                source: job.source.clone(),
+                target: job.target.clone(),
+                status: Status::Ok,
+                reason: None,
+                bytes_in: None,
+                bytes_out: None,
+                width: None,
+                height: None,
+            };
+            match done.unwrap_or_else(|| Err(failed("internal error"))) {
+                Ok(done) => {
+                    if !done.written {
+                        result.status = Status::NotSmaller;
+                    }
+                    result.bytes_in = Some(done.bytes_in);
+                    result.bytes_out = Some(done.bytes_out);
+                    result.width = Some(done.width);
+                    result.height = Some(done.height);
+                }
+                Err((status, reason)) => {
+                    result.status = status;
+                    result.reason = Some(reason);
+                }
+            }
+            result
+        })
+        .collect()
+}
+
+/// The job list of a mode from stdin.
+fn read_list<T: serde::de::DeserializeOwned>() -> Result<T, String> {
     let mut input = String::new();
     std::io::stdin()
         .read_to_string(&mut input)
         .map_err(|e| format!("job list unreadable: {e}"))?;
-    let list: JobList =
-        serde_json::from_str(&input).map_err(|e| format!("job list unreadable: {e}"))?;
+    serde_json::from_str(&input).map_err(|e| format!("job list unreadable: {e}"))
+}
+
+/// Runs `work` on the worker threads the options allow and writes its results to stdout.
+fn report<T: serde::Serialize + Send>(
+    options: &Options,
+    work: impl FnOnce(&Limits, usize) -> Vec<T> + Send,
+) -> Result<(), String> {
     let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(worker_threads(options.threads, cores))
@@ -272,7 +386,7 @@ fn run(options: &Options) -> Result<(), String> {
         .map_err(|e| format!("thread pool: {e}"))?;
     let threads = pool.current_num_threads();
     let limits = Limits::new(options, threads);
-    let results = pool.install(|| run_jobs(&list.jobs, &limits, threads));
+    let results = pool.install(|| work(&limits, threads));
     let report = Report {
         version: env!("CARGO_PKG_VERSION"),
         results,
@@ -284,6 +398,28 @@ fn run(options: &Options) -> Result<(), String> {
         .map_err(|e| format!("result: {e}"))
 }
 
+fn run(options: &Options) -> Result<(), String> {
+    let list: JobList = read_list()?;
+    report(options, |limits, threads| {
+        run_jobs(&list.jobs, limits, threads)
+    })
+}
+
+fn run_convert(options: &Options) -> Result<(), String> {
+    let list: ConvertList = read_list()?;
+    report(options, |limits, _| convert_jobs(&list.jobs, limits))
+}
+
+fn finish(outcome: Result<(), String>) -> ExitCode {
+    match outcome {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("rustprism: {message}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse_args(&args) {
@@ -291,13 +427,8 @@ fn main() -> ExitCode {
             println!("rustprism {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some(Command::Run(options)) => match run(&options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                eprintln!("rustprism: {message}");
-                ExitCode::from(2)
-            }
-        },
+        Some(Command::Run(options)) => finish(run(&options)),
+        Some(Command::Convert(options)) => finish(run_convert(&options)),
         None => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
