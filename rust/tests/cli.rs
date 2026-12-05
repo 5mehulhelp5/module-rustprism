@@ -844,3 +844,204 @@ fn one_bad_original_does_not_stop_the_others() {
         (Some("refused"), Some("ok"))
     );
 }
+
+/// Runs the program with its address space limited to `kib` kibibytes; returns the exit status, the
+/// report and the seconds it took.
+fn run_limited(args: &[&str], kib: u32, jobs: &Value) -> (i32, String, f64) {
+    let started = std::time::Instant::now();
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(format!("ulimit -v {kib}; exec \"$0\" \"$@\""))
+        .arg(env!("CARGO_BIN_EXE_rustprism"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(jobs.to_string().as_bytes())
+        .expect("write stdin");
+    let output = child.wait_with_output().expect("wait");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        started.elapsed().as_secs_f64(),
+    )
+}
+
+/// Rewrites the width and height in a JPEG's frame header; the picture data stays as it was.
+fn claim_jpeg_size(bytes: &mut [u8], width: u16, height: u16) {
+    let mut at = 2;
+    loop {
+        let (marker, len) = (
+            bytes[at + 1],
+            usize::from(u16::from_be_bytes([bytes[at + 2], bytes[at + 3]])),
+        );
+        if (0xC0..=0xC2).contains(&marker) {
+            bytes[at + 5..at + 7].copy_from_slice(&height.to_be_bytes());
+            bytes[at + 7..at + 9].copy_from_slice(&width.to_be_bytes());
+            return;
+        }
+        at += 2 + len;
+    }
+}
+
+/// Rewrites the width and height in a PNG's header, with the header's checksum set right again.
+fn claim_png_size(bytes: &mut [u8], width: u32, height: u32) {
+    bytes[16..20].copy_from_slice(&width.to_be_bytes());
+    bytes[20..24].copy_from_slice(&height.to_be_bytes());
+    let crc = crc32fast::hash(&bytes[12..29]);
+    bytes[29..33].copy_from_slice(&crc.to_be_bytes());
+}
+
+/// A picture whose header claims more pixels than the cap is refused from the header alone: quickly,
+/// and inside an address space far too small to hold what the header claims.
+fn assert_refused_from_the_header(source: &str, target: &str) {
+    let (code, stdout, seconds) = run_limited(
+        &["--threads", "2"],
+        512 * 1024,
+        &one(source, size(target, 10, 10)),
+    );
+    assert_eq!(code, 0, "stdout: {stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("report is JSON");
+    let result = &report["results"][0];
+    assert_eq!(result["status"], "refused", "{result}");
+    assert_eq!(result["reason"], "source_too_large", "{result}");
+    assert!(seconds < 5.0, "took {seconds} s");
+    assert!(!Path::new(target).exists());
+}
+
+#[test]
+fn a_jpeg_whose_header_claims_more_pixels_than_the_cap_is_refused_before_decoding() {
+    let dir = Dir::new();
+    let (small, target) = (dir.path("small.jpg"), dir.path("out.jpg"));
+    save_jpeg(&small, 16, 16, [10, 20, 30]);
+    let bytes = fs::read(&small).expect("read");
+    for (width, height) in [(12_000, 12_000), (65_535, 65_535)] {
+        for progressive in [false, true] {
+            let mut claimed = if progressive {
+                progressive_jpeg(16, 16, [10, 20, 30])
+            } else {
+                bytes.clone()
+            };
+            claim_jpeg_size(&mut claimed, width, height);
+            let source = dir.path("claimed.jpg");
+            fs::write(&source, &claimed).expect("write");
+            assert_refused_from_the_header(&source, &target);
+        }
+    }
+}
+
+#[test]
+fn a_png_whose_header_claims_more_pixels_than_the_cap_is_refused_before_decoding() {
+    let dir = Dir::new();
+    let (small, target) = (dir.path("small.png"), dir.path("out.png"));
+    save_png(&small, 16, 16, [10, 20, 30]);
+    let bytes = fs::read(&small).expect("read");
+    for (width, height) in [(12_000, 12_000), (65_535, 65_535), (u32::MAX, u32::MAX)] {
+        let mut claimed = bytes.clone();
+        claim_png_size(&mut claimed, width, height);
+        let source = dir.path("claimed.png");
+        fs::write(&source, &claimed).expect("write");
+        assert_refused_from_the_header(&source, &target);
+    }
+}
+
+#[test]
+fn a_large_picture_under_the_cap_still_draws_and_the_cap_is_an_option() {
+    let dir = Dir::new();
+    let (jpeg, png) = (dir.path("large.jpg"), dir.path("large.png"));
+    save_jpeg(&jpeg, 2000, 1500, [90, 120, 150]);
+    save_png(&png, 2000, 1500, [90, 120, 150]);
+    for (source, target) in [(&jpeg, dir.path("out.jpg")), (&png, dir.path("out.png"))] {
+        let jobs = one(source, size(&target, 240, 300));
+        let status = |args: &[&str]| {
+            let _ = fs::remove_file(&target);
+            let (code, stdout) = run_with(args, "0002", &jobs.to_string());
+            assert_eq!(code, 0, "stdout: {stdout}");
+            let report: Value = serde_json::from_str(&stdout).expect("report is JSON");
+            (
+                report["results"][0]["status"].clone(),
+                report["results"][0]["reason"].clone(),
+                Path::new(&target).exists(),
+            )
+        };
+        assert_eq!(status(&[]), (json!("ok"), Value::Null, true));
+        assert_eq!(
+            status(&["--max-source-pixels", "3000000"]),
+            (json!("ok"), Value::Null, true),
+            "a picture of exactly the cap is drawn"
+        );
+        assert_eq!(
+            status(&["--max-source-pixels", "2999999"]),
+            (json!("refused"), json!("source_too_large"), false)
+        );
+        assert_eq!(
+            status(&["--max-source-pixels", "0"]),
+            (json!("refused"), json!("source_too_large"), false)
+        );
+    }
+    assert_eq!(
+        run_with(&["--max-source-pixels", "many"], "0022", "{}").0,
+        2
+    );
+    assert_eq!(run_with(&["--max-source-pixels"], "0022", "{}").0, 2);
+}
+
+#[test]
+fn originals_over_their_share_of_the_memory_budget_are_drawn_alone_and_results_keep_input_order() {
+    let dir = Dir::new();
+    let mut jobs = Vec::new();
+    let mut targets = Vec::new();
+    for (n, side) in [400u32, 40, 500, 30, 450].into_iter().enumerate() {
+        let (source, target) = (
+            dir.path(&format!("in{n}.jpg")),
+            dir.path(&format!("out{n}.jpg")),
+        );
+        save_jpeg(&source, side, side, [90, 120, 150]);
+        jobs.push(json!({"source": source, "sizes": [size(&target, 20, 20)]}));
+        targets.push(target);
+    }
+    let jobs = json!({ "jobs": jobs });
+    // 400 x 400 x 3 bytes is over a third of 1 MiB; 40 x 40 is far under it.
+    for budget in ["1048576", "1073741824"] {
+        targets.iter().for_each(|t| {
+            let _ = fs::remove_file(t);
+        });
+        let (code, stdout) = run_with(
+            &["--threads", "3", "--memory-budget", budget],
+            "0002",
+            &jobs.to_string(),
+        );
+        assert_eq!(code, 0, "stdout: {stdout}");
+        let report: Value = serde_json::from_str(&stdout).expect("report is JSON");
+        let seen: Vec<(&str, &str)> = report["results"]
+            .as_array()
+            .expect("results")
+            .iter()
+            .map(|r| {
+                (
+                    r["target"].as_str().unwrap_or(""),
+                    r["status"].as_str().unwrap_or(""),
+                )
+            })
+            .collect();
+        let want: Vec<(&str, &str)> = targets.iter().map(|t| (t.as_str(), "ok")).collect();
+        assert_eq!(seen, want, "budget {budget}");
+        assert!(targets.iter().all(|t| Path::new(t).exists()));
+    }
+    // A file larger than the whole budget is not read at all.
+    let (code, stdout) = run_with(&["--memory-budget", "100"], "0002", &jobs.to_string());
+    assert_eq!(code, 0, "stdout: {stdout}");
+    let report: Value = serde_json::from_str(&stdout).expect("report is JSON");
+    for result in report["results"].as_array().expect("results") {
+        assert_eq!(result["status"], "refused", "{result}");
+        assert_eq!(result["reason"], "source_too_large", "{result}");
+    }
+    assert_eq!(run_with(&["--memory-budget", "0"], "0022", "{}").0, 2);
+    assert_eq!(run_with(&["--memory-budget", "lots"], "0022", "{}").0, 2);
+}

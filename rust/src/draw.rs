@@ -6,7 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use rayon::prelude::*;
 
 use crate::job::{Stop, failed, refused};
@@ -98,6 +98,37 @@ pub enum Kind {
     Png,
 }
 
+/// What a file's header says about the picture, read before anything is decoded.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Header {
+    pub kind: Kind,
+    pub width: u32,
+    pub height: u32,
+    pub alpha: bool,
+    /// A progressive JPEG: the JPEG library keeps every coefficient in memory while it decodes.
+    pub progressive: bool,
+}
+
+impl Header {
+    pub fn pixels(&self) -> u64 {
+        u64::from(self.width) * u64::from(self.height)
+    }
+
+    /// The most memory decoding takes, in bytes, on top of the file itself: the decoded pixels (three
+    /// bytes each, four with an alpha channel), for a progressive JPEG the library's coefficients (at
+    /// most three components of two bytes per pixel), and for a greyscale PNG the copy it is widened
+    /// from (one byte per pixel, two with an alpha channel).
+    pub fn decode_bytes(&self) -> u64 {
+        let per_pixel = match (self.kind, self.progressive, self.alpha) {
+            (Kind::Jpeg, false, _) => 3,
+            (Kind::Jpeg, true, _) => 3 + 6,
+            (Kind::Png, _, false) => 3 + 1,
+            (Kind::Png, _, true) => 4 + 2,
+        };
+        self.pixels().saturating_mul(per_pixel)
+    }
+}
+
 /// A decoded original: 8-bit RGB, or RGBA when the file has an alpha channel.
 pub struct Source {
     pub kind: Kind,
@@ -133,13 +164,15 @@ fn be16(bytes: &[u8], at: usize) -> Option<usize> {
 
 /// Refuses every JPEG this decoder is not known to read as the adapter's does: anything but 8-bit
 /// baseline or progressive with one or three components, RGB stored without a colour transform, and a
-/// file without its end marker (the adapter keeps what a damaged file still gives).
-fn check_jpeg(bytes: &[u8]) -> Result<(), Stop> {
+/// file without its end marker (the adapter keeps what a damaged file still gives). Returns the width
+/// and height of the frame header and whether the file is progressive.
+fn check_jpeg(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
     let inexact = || refused("jpeg_not_exact");
     if !bytes.ends_with(&[0xFF, 0xD9]) {
         return Err(inexact());
     }
     let (mut at, mut frame, mut adobe_transform) = (2, None, None);
+    let mut size = (0, 0, false);
     loop {
         if bytes.get(at) != Some(&0xFF) {
             return Err(inexact());
@@ -154,7 +187,10 @@ fn check_jpeg(bytes: &[u8]) -> Result<(), Stop> {
                 let segment = bytes.get(at + 4..at + 2 + len).ok_or_else(inexact)?;
                 match marker {
                     0xC0..=0xC2 => {
-                        frame = Some((segment.first().copied(), segment.get(5).copied()))
+                        let height = be16(segment, 1).ok_or_else(inexact)?;
+                        let width = be16(segment, 3).ok_or_else(inexact)?;
+                        size = (width, height, marker == 0xC2);
+                        frame = Some((segment.first().copied(), segment.get(5).copied()));
                     }
                     0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF => return Err(inexact()),
                     0xEE if segment.starts_with(b"Adobe") => {
@@ -166,17 +202,22 @@ fn check_jpeg(bytes: &[u8]) -> Result<(), Stop> {
             }
         }
     }
+    let (width, height, progressive) = size;
+    let size = |v: usize| u32::try_from(v).map_err(|_| inexact());
     match frame {
-        Some((Some(8), Some(1))) => Ok(()),
-        Some((Some(8), Some(3))) if adobe_transform != Some(0) => Ok(()),
+        Some((Some(8), Some(1))) => Ok((size(width)?, size(height)?, progressive)),
+        Some((Some(8), Some(3))) if adobe_transform != Some(0) => {
+            Ok((size(width)?, size(height)?, progressive))
+        }
         Some((Some(8), Some(4))) => Err(refused("cmyk_jpeg")),
         _ => Err(inexact()),
     }
 }
 
 /// Refuses PNGs the adapter treats in ways not drawn here: a palette, a transparent colour without an
-/// alpha channel, and any bit depth but eight. Returns whether the file has an alpha channel.
-fn check_png(bytes: &[u8]) -> Result<bool, Stop> {
+/// alpha channel, and any bit depth but eight. Returns the width and height of the header and whether
+/// the file has an alpha channel.
+fn check_png(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
     let damaged = || failed("png header unreadable");
     if bytes.get(12..16) != Some(b"IHDR".as_slice()) {
         return Err(damaged());
@@ -200,9 +241,17 @@ fn check_png(bytes: &[u8]) -> Result<bool, Stop> {
             _ => at = at.saturating_add(len).saturating_add(12),
         }
     }
+    let be32 = |at: usize| {
+        bytes
+            .get(at..at + 4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_be_bytes)
+            .ok_or_else(damaged)
+    };
+    let (width, height) = (be32(16)?, be32(20)?);
     match colour {
-        0 | 2 => Ok(false),
-        4 | 6 => Ok(true),
+        0 | 2 => Ok((width, height, false)),
+        4 | 6 => Ok((width, height, true)),
         _ => Err(damaged()),
     }
 }
@@ -213,25 +262,55 @@ fn gd_alpha(alpha: u8) -> u8 {
     255 - ((stored << 1) + (stored >> 6))
 }
 
-/// Decodes an original once. Orientation tags and colour profiles are left unapplied, as the adapter
-/// leaves them. A JPEG is read by the same JPEG library family the adapter uses, with its default
-/// settings, into RGB; a PNG keeps its alpha channel, stored the adapter's way.
-pub fn decode(bytes: &[u8]) -> Result<Source, Stop> {
+/// Reads a file's header and refuses what is not drawn here. Nothing is decoded and no memory is
+/// taken for pixels, so the caller can weigh the picture's size before it decodes.
+pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
     let kind = sniff(bytes).ok_or_else(|| refused("unsupported_format"))?;
-    let (width, height, alpha, pixels) = match kind {
+    let (width, height, alpha, progressive) = match kind {
         Kind::Jpeg => {
-            check_jpeg(bytes)?;
-            let (width, height, pixels) =
-                decode_jpeg(bytes).map_err(|e| failed(format!("decode: {e}")))?;
-            (width, height, false, pixels)
+            let (width, height, progressive) = check_jpeg(bytes)?;
+            (width, height, false, progressive)
         }
         Kind::Png => {
-            let alpha = check_png(bytes)?;
-            let decoded = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png)
-                .decode()
+            let (width, height, alpha) = check_png(bytes)?;
+            (width, height, alpha, false)
+        }
+    };
+    Ok(Header {
+        kind,
+        width,
+        height,
+        alpha,
+        progressive,
+    })
+}
+
+/// Decodes an original once; the caller has weighed `header` (from `inspect`) against its limits.
+/// Orientation tags and colour profiles are left unapplied, as the adapter leaves them. A JPEG is read
+/// by the same JPEG library family the adapter uses, with its default settings, into RGB; a PNG keeps
+/// its alpha channel, stored the adapter's way. A decoder that finds another size than the header
+/// gave stops before it takes memory for the pixels.
+pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
+    let (kind, alpha) = (header.kind, header.alpha);
+    let size = (header.width, header.height);
+    let other_size = || failed("decode: unexpected picture size");
+    let pixels = match kind {
+        Kind::Jpeg => decode_jpeg(bytes, size)
+            .map_err(|e| failed(format!("decode: {e}")))?
+            .ok_or_else(other_size)?,
+        Kind::Png => {
+            let reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
+            let mut decoder = reader
+                .into_decoder()
                 .map_err(|e| failed(format!("decode: {e}")))?;
-            let (width, height) = (decoded.width(), decoded.height());
-            let pixels = match (decoded, alpha) {
+            if decoder.dimensions() != size {
+                return Err(other_size());
+            }
+            // The decoder's own allowance is no smaller than what the caller already accepted.
+            let _ = decoder.set_limits(image::Limits::no_limits());
+            let decoded =
+                DynamicImage::from_decoder(decoder).map_err(|e| failed(format!("decode: {e}")))?;
+            match (decoded, alpha) {
                 (image @ (DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_)), false) => {
                     image.into_rgb8().into_raw()
                 }
@@ -243,15 +322,15 @@ pub fn decode(bytes: &[u8]) -> Result<Source, Stop> {
                     pixels
                 }
                 _ => return Err(refused("pixel_format")),
-            };
-            (width, height, alpha, pixels)
+            }
         }
     };
+    let (width, height) = size;
     if width == 0
         || height == 0
         || pixels.len() != width as usize * height as usize * if alpha { 4 } else { 3 }
     {
-        return Err(failed("decode: unexpected picture size"));
+        return Err(other_size());
     }
     Ok(Source {
         kind,
@@ -262,15 +341,19 @@ pub fn decode(bytes: &[u8]) -> Result<Source, Stop> {
     })
 }
 
-/// Width, height and RGB pixels of a JPEG. The library reports an error by unwinding, which the
-/// caller catches.
-fn decode_jpeg(bytes: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
-    let mut started = mozjpeg::Decompress::new_mem(bytes)?.rgb()?;
+/// The RGB pixels of a JPEG of the expected size; `None` when the library reads another size from
+/// the file, before it takes any memory for the picture. The library reports an error by unwinding,
+/// which the caller catches.
+fn decode_jpeg(bytes: &[u8], expected: (u32, u32)) -> io::Result<Option<Vec<u8>>> {
+    let opened = mozjpeg::Decompress::new_mem(bytes)?;
     let size = |v: usize| u32::try_from(v).map_err(io::Error::other);
-    let (width, height) = (size(started.width())?, size(started.height())?);
+    if (size(opened.width())?, size(opened.height())?) != expected {
+        return Ok(None);
+    }
+    let mut started = opened.rgb()?;
     let pixels = started.read_scanlines::<u8>()?;
     started.finish()?;
-    Ok((width, height, pixels))
+    Ok(Some(pixels))
 }
 
 /// The pixel rules of one size.

@@ -6,9 +6,15 @@ adapter. The PHP module decides what to draw and where; this program only draws.
 ## Use
 
 ```
-rustprism [--threads N] < jobs.json
+rustprism [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json
 rustprism --version
 ```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--threads N` | every core | worker threads |
+| `--max-source-pixels N` | 64,000,000 | an original with more pixels (width x height in its header) is refused; a value can lower the cap, not raise it |
+| `--memory-budget BYTES` | 1,073,741,824 | what the originals decoded at the same time may take together |
 
 Job list on stdin:
 
@@ -35,8 +41,24 @@ renamed, with mode 0664 less the umask. Target folders must exist.
 Refused: a watermark, a size without both width and height, an unknown rule, a relative path, JPEG
 quality outside 24 to 100 (0 or none means 75), file types other than JPEG and PNG, palette PNGs, PNGs
 with a transparent colour key or a bit depth other than 8, CMYK JPEGs, JPEGs that are not 8-bit baseline
-or progressive, JPEGs stored as plain RGB, JPEGs without their end marker, and outputs larger than
+or progressive, JPEGs stored as plain RGB, JPEGs without their end marker, originals with more pixels
+than the cap or a file larger than the memory budget (`source_too_large`), and outputs larger than
 65,535 pixels a side or 64 million pixels.
+
+## Memory
+
+The width and height are read from the file's header and weighed before anything is decoded, so a
+small file that claims a huge picture costs nothing. A decoder that then finds another size than the
+header gave stops before it takes memory for the pixels.
+
+Decoding an original is counted as its file plus, per pixel, 3 bytes for a baseline JPEG, 9 for a
+progressive JPEG (the library keeps its coefficients), 4 for a PNG and 6 for a PNG with an alpha
+channel. Measured peaks for 24 million pixels: 71, 139, 70 and 93 MiB. Originals are decoded as many
+at a time as there are threads, and the sizes of those are drawn before the next ones are decoded.
+Each of them may take the budget divided by the threads, so together they stay inside the budget. An
+original that needs more than that share is decoded after the others, alone; at the default cap that
+is at most 576 MB for one progressive JPEG. Drawing takes memory per size on top (the scaled picture,
+the frame and the encoded file), bounded by the output limit above.
 
 ## Build and test
 
