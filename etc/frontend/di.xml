@@ -3,10 +3,4 @@
     <type name="Magento\Framework\View\Result\Layout">
         <plugin name="storeframeRustprismRewritePictures" type="Storeframe\Rustprism\Plugin\RewritePictures" sortOrder="-1"/>
     </type>
-    <type name="Storeframe\Rustprism\Plugin\RewritePictures">
-        <arguments>
-            <argument name="readiness" xsi:type="object">Storeframe\Rustprism\Model\Readiness\Proxy</argument>
-            <argument name="rewriter" xsi:type="object">Storeframe\Rustprism\Model\Html\ImgRewriter\Proxy</argument>
-        </arguments>
-    </type>
 </config>

@@ -49,11 +49,6 @@ class ImgRewriter
     private const SPACE = " \t\n\r\f";
 
     /**
-     * @var list<array{start:int, decision:string}> what was decided for every `<img>` of the last page
-     */
-    private array $decisions = [];
-
-    /**
      * @param TagScanner $scanner
      * @param Locator $locator
      * @param Settings $settings
@@ -73,7 +68,6 @@ class ImgRewriter
      */
     public function rewrite(string $html): string
     {
-        $this->decisions = [];
         $formats = $this->settings->formats();
         if ($formats === []) {
             return $html;
@@ -86,17 +80,14 @@ class ImgRewriter
                 continue;
             }
             $picture = $this->picture($tag, $preloaded);
-            if (is_string($picture)) {
-                $this->decisions[] = ['start' => $tag['start'], 'decision' => $picture];
-                continue;
+            if ($picture !== null) {
+                $candidates[] = $picture + ['start' => $tag['start'], 'end' => $tag['end']];
             }
-            $candidates[] = $picture + ['start' => $tag['start'], 'end' => $tag['end']];
         }
         $pieces = [];
         $from = 0;
         foreach ($candidates as $picture) {
             $sources = $this->sources($picture, $formats);
-            $this->decisions[] = ['start' => $picture['start'], 'decision' => $sources === '' ? 'no-copy' : 'offered'];
             if ($sources === '') {
                 continue;
             }
@@ -111,19 +102,6 @@ class ImgRewriter
         }
         $pieces[] = substr($html, $from);
         return implode('', $pieces);
-    }
-
-    /**
-     * What was decided for every `<img>` of the last page, by the offset of the tag: `offered`,
-     * `no-copy`, or why the tag was left alone.
-     *
-     * @return list<array{start:int, decision:string}>
-     */
-    public function decisions(): array
-    {
-        $decisions = $this->decisions;
-        usort($decisions, static fn (array $a, array $b): int => $a['start'] <=> $b['start']);
-        return $decisions;
     }
 
     /**
@@ -161,35 +139,29 @@ class ImgRewriter
     }
 
     /**
-     * What an `<img>` shows, when it is one whose copies may be offered; otherwise why it is left alone.
+     * What an `<img>` shows, when it is one whose copies may be offered; null when it is left alone.
      *
      * @param array<string,mixed> $tag
      * @param array<string,true> $preloaded
-     * @return array{src:array, srcset:list<array{0:array, 1:string}>|null, sizes:string}|string
+     * @return array{src:array, srcset:list<array{0:array, 1:string}>|null, sizes:string}|null
      */
-    private function picture(array $tag, array $preloaded): array|string
+    private function picture(array $tag, array $preloaded): ?array
     {
-        if ($tag['inPicture']) {
-            return 'in-picture';
-        }
-        if ($tag['inContainer']) {
-            return 'in-container';
-        }
-        if ($tag['doubtful']) {
-            return 'doubtful';
+        if ($tag['inPicture'] || $tag['inContainer'] || $tag['doubtful']) {
+            return null;
         }
         $attributes = $tag['attributes'];
         foreach (self::SKIP_ATTRIBUTES as $name) {
             if (isset($attributes[$name])) {
-                return 'attribute ' . $name;
+                return null;
             }
         }
         if (!isset($attributes['src']) || trim($attributes['src'], self::SPACE) === '') {
-            return 'no-src';
+            return null;
         }
         $src = $this->locator->fromUrl($attributes['src']);
         if ($src === null) {
-            return 'not-a-media-picture';
+            return null;
         }
         $shown = [[$src, trim($attributes['src'], self::SPACE)]];
         $srcset = null;
@@ -200,19 +172,19 @@ class ImgRewriter
                 $parts = preg_split('/[ \t\n\r\f]+/', trim($candidate, self::SPACE)) ?: [];
                 $located = count($parts) <= 2 ? $this->locator->fromUrl($parts[0]) : null;
                 if ($located === null || !preg_match('/^(?:|\d+w|\d+(?:\.\d+)?x)$/', $parts[1] ?? '')) {
-                    return 'srcset';
+                    return null;
                 }
                 $srcset[] = [$located, $parts[1] ?? ''];
                 $shown[] = [$located, $parts[0]];
             }
             $sizes = $attributes['sizes'] ?? '';
             if (strpbrk($sizes, '"<>') !== false) {
-                return 'sizes';
+                return null;
             }
         }
         foreach ($shown as [$located, $url]) {
             if (isset($preloaded['url ' . $url]) || isset($preloaded['path ' . $located['path']])) {
-                return 'preloaded';
+                return null;
             }
         }
         return ['src' => $src, 'srcset' => $srcset, 'sizes' => $sizes];

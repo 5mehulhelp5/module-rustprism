@@ -73,24 +73,6 @@ class ImgRewriterTest extends TestCase
         return (string) file_get_contents(dirname(__DIR__, 2) . '/Fixture/html/traps.html');
     }
 
-    /**
-     * @param ImgRewriter $rewriter
-     * @param string $html the page that was rewritten last
-     * @return array<string, string> decision by the alt of the img
-     */
-    private function decisionsByAlt(ImgRewriter $rewriter, string $html): array
-    {
-        $alts = [];
-        foreach ((new TagScanner())->scan($html) as $tag) {
-            $alts[$tag['start']] = $tag['attributes']['alt'] ?? '-';
-        }
-        $decisions = [];
-        foreach ($rewriter->decisions() as $decision) {
-            $decisions[$alts[$decision['start']]] = $decision['decision'];
-        }
-        return $decisions;
-    }
-
     public function testAPictureWithACopyIsWrappedAndItsTagStaysByteForByte(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg');
@@ -143,7 +125,6 @@ class ImgRewriterTest extends TestCase
         $rewriter = $this->rewriter();
 
         $this->assertSame($page, $rewriter->rewrite($page));
-        $this->assertSame(array_fill(0, 5, 'no-copy'), array_column($rewriter->decisions(), 'decision'));
     }
 
     public function testAPictureInsideAnElementAScriptFillsIsLeftAlone(): void
@@ -158,10 +139,6 @@ class ImgRewriterTest extends TestCase
 
         $wrapped = '<div><picture data-rustprism>' . self::WEBP_A . $img . '</picture></div>';
         $this->assertSame($this->page($wrapped . $gallery . $wrapped), $out);
-        $this->assertSame(
-            ['offered', 'in-container', 'in-container', 'offered'],
-            array_column($rewriter->decisions(), 'decision')
-        );
     }
 
     public function testAnElementCanOptOutEveryPictureInside(): void
@@ -245,11 +222,10 @@ class ImgRewriterTest extends TestCase
             'srcset="data:image/gif;base64,AAAA 1x"' => 'srcset',
             'srcset="/media/wysiwyg/a.jpg 1x" sizes=\'calc("x")\'' => 'sizes',
             'srcset="/media/wysiwyg/a.jpg 1x" sizes="(min-width: 5px) and (a>b) 1px"' => 'sizes',
-        ] as $attributes => $decision) {
+        ] as $attributes => $why) {
             $page = $this->page('<img src="/media/wysiwyg/a.jpg" ' . $attributes . '>');
 
             $this->assertSame($page, $rewriter->rewrite($page), $attributes);
-            $this->assertSame([$decision], array_column($rewriter->decisions(), 'decision'), $attributes);
         }
     }
 
@@ -293,11 +269,10 @@ class ImgRewriterTest extends TestCase
             '<link rel="preload" as="image" imagesrcset="/media/wysiwyg/x.jpg 1x, /media/wysiwyg/a.jpg 2x"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
             '<img src="/media/wysiwyg/unknown.jpg">' => 'no-copy',
         ];
-        foreach ($cases as $body => $decision) {
+        foreach ($cases as $body => $why) {
             $page = $this->page($body);
 
             $this->assertSame($page, $rewriter->rewrite($page), $body);
-            $this->assertSame([$decision], array_column($rewriter->decisions(), 'decision'), $body);
         }
         foreach ([
             '<script type="text/x-magento-template"><img src="/media/wysiwyg/a.jpg"></script>',
@@ -310,7 +285,6 @@ class ImgRewriterTest extends TestCase
             $page = $this->page($body);
 
             $this->assertSame($page, $rewriter->rewrite($page), $body);
-            $this->assertSame([], $rewriter->decisions(), $body);
         }
     }
 
@@ -340,16 +314,6 @@ class ImgRewriterTest extends TestCase
 
         $offered = ['T01', 'T05 a > b', 'T06', 'T07', 'T16', 'T17', 'T25', 'T27', 'T29', 'T34', 'T35', 'T37', 'T40',
             'T41', 'T42', 'T45', 'T51/', 'T53', 'T54', 'T55', 'T62', 'T63'];
-        $decisions = $this->decisionsByAlt($rewriter, $html);
-        $this->assertSame($offered, array_keys(array_filter($decisions, static fn (string $d): bool => $d === 'offered')));
-        $this->assertSame([
-            'T03' => 'attribute data-bind', 'T08' => 'attribute data-src', 'T09' => 'in-picture', 'T10' => 'in-picture',
-            'T11' => 'in-picture', 'T18' => 'not-a-media-picture', 'T19' => 'no-copy', 'T20' => 'no-copy',
-            'T21' => 'no-src', 'T22' => 'not-a-media-picture', 'T33' => 'not-a-media-picture', 'T52' => 'doubtful',
-            'T59' => 'attribute data-rustprism-skip', 'T60' => 'in-picture', 'T61' => 'preloaded', 'T26' => 'in-picture',
-            'T64' => 'in-picture', 'T32' => 'in-picture',
-        ], array_filter($decisions, static fn (string $d): bool => $d !== 'offered'));
-
         $expected = '';
         $from = 0;
         foreach ((new TagScanner())->scan($html) as $tag) {
