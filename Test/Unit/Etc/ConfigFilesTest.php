@@ -86,7 +86,7 @@ class ConfigFilesTest extends TestCase
 
         $this->assertSame('Storeframe_Rustprism', (string) $module->module['name']);
         $this->assertSame(
-            ['Magento_MediaStorage', 'Magento_Catalog'],
+            ['Magento_MediaStorage', 'Magento_Catalog', 'Magento_Cron', 'Magento_Store', 'Magento_Theme'],
             array_map(static fn ($m): string => (string) $m['name'], $module->xpath('//sequence/module'))
         );
     }
