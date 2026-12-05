@@ -51,7 +51,7 @@ class Converter
      * program ended badly on a list of several pictures (nothing was decided). `reasons` counts why
      * pictures got a marker.
      *
-     * @param list<array{path:string, format:string}> $jobs
+     * @param array $jobs each with `path` and `format`
      * @param float|null $limit seconds the program may take; null for its own limit
      * @return array{status:string, reason?:string, done:int, skipped:int, failed:int, missing:int,
      *     bytes_in:int, bytes_out:int, seconds:float, reasons:array<string, int>}

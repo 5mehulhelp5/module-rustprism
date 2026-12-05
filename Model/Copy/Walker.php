@@ -41,8 +41,9 @@ class Walker
     }
 
     /**
-     * The pictures that get copies, in the order of the walk: media-relative path => size and
-     * modification time.
+     * The pictures that get copies, in the order of the walk.
+     *
+     * Media-relative path => size and modification time.
      *
      * @param string|null $start a media-relative folder or file; null for the whole media directory
      * @param string|null $after a walk of the whole directory goes on behind this path (the last one of
@@ -122,9 +123,10 @@ class Walker
     }
 
     /**
-     * Removes from the copy folder what belongs to no original any more: copies and markers whose
-     * original is gone, the folders that are empty afterwards, and temporary files the program left
-     * more than an hour ago. Other files are left alone.
+     * Removes from the copy folder what belongs to no original any more.
+     *
+     * Copies and markers whose original is gone, the folders that are empty afterwards, and temporary
+     * files the program left more than an hour ago. Other files are left alone.
      *
      * @return int the files removed
      */
@@ -184,8 +186,9 @@ class Walker
     }
 
     /**
-     * Whether a file of the copy folder can go: a copy or marker without its original, or an old
-     * temporary file of the program.
+     * Whether a file of the copy folder can go.
+     *
+     * It can when it is a copy or marker without its original, or an old temporary file of the program.
      *
      * @param string $path media-relative path of the file
      * @param string $name its name

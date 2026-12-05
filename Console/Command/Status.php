@@ -91,14 +91,14 @@ class Status extends Command
             . ' (' . Settings::XML_PATH_OUTPUT_ENABLED . ', as set for the default store)');
         if ($storageProblem === null) {
             $count = $this->walker->count($formats);
-            $output->writeln(sprintf('pictures:      %d (%s)', $count['pictures'], self::megabytes($count['bytes'])));
+            $output->writeln(sprintf('pictures:      %d (%s)', $count['pictures'], $this->megabytes($count['bytes'])));
             foreach ($count['formats'] as $format => $numbers) {
                 $output->writeln(sprintf(
                     '%-15s%d copies (%s of originals as %s), %d markers, %d waiting',
                     $format . ':',
                     $numbers['copies'],
-                    self::megabytes($numbers['bytes_in']),
-                    self::megabytes($numbers['bytes_out']),
+                    $this->megabytes($numbers['bytes_in']),
+                    $this->megabytes($numbers['bytes_out']),
                     $numbers['markers'],
                     $numbers['waiting']
                 ));
@@ -107,47 +107,8 @@ class Status extends Command
         $last = $this->run->last();
         $output->writeln('last run:      ' . ($last === null
             ? 'none recorded'
-            : (string) ($last['time'] ?? '') . ': ' . self::describe($last)));
+            : (string) ($last['time'] ?? '') . ': ' . $this->run->describe($last)));
         return $enabled && $problem !== null ? Command::FAILURE : Command::SUCCESS;
-    }
-
-    /**
-     * The result of a run as one line.
-     *
-     * @param array<string, mixed> $result what Model/Copy/Run answered or wrote down
-     * @return string
-     */
-    public static function describe(array $result): string
-    {
-        $status = (string) ($result['status'] ?? '');
-        if ($status === 'not_ready' || $status === 'locked') {
-            return 'nothing done: ' . ($result['reason'] ?? $status);
-        }
-        $reasons = [];
-        foreach ((array) ($result['reasons'] ?? []) as $reason => $number) {
-            $reasons[] = $number . ' ' . $reason;
-        }
-        $line = sprintf(
-            '%d pictures seen, %d converted (%s of originals as %s), %d skipped, %d failed%s, '
-            . '%d copies of removed originals removed, %.2f s in the program',
-            (int) ($result['seen'] ?? 0),
-            (int) ($result['done'] ?? 0),
-            self::megabytes((int) ($result['bytes_in'] ?? 0)),
-            self::megabytes((int) ($result['bytes_out'] ?? 0)),
-            (int) ($result['skipped'] ?? 0),
-            (int) ($result['failed'] ?? 0),
-            $reasons === [] ? '' : ' (' . implode(', ', $reasons) . ')',
-            (int) ($result['removed'] ?? 0),
-            (float) ($result['seconds'] ?? 0)
-        );
-        if ($status === 'stopped') {
-            return $line . '; stopped: ' . ($result['reason'] ?? '');
-        }
-        if (!empty($result['left'])) {
-            return $line . '; the time budget ended, the next run goes on'
-                . (isset($result['cursor']) ? ' behind ' . $result['cursor'] : '');
-        }
-        return $line . '; the walk is through';
     }
 
     /**
@@ -156,7 +117,7 @@ class Status extends Command
      * @param int $bytes
      * @return string
      */
-    private static function megabytes(int $bytes): string
+    private function megabytes(int $bytes): string
     {
         return number_format($bytes / 1048576, 1, '.', '') . ' MB';
     }

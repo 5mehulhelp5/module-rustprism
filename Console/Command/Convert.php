@@ -94,7 +94,7 @@ class Convert extends Command
                 $path === null ? null : (string) $path,
                 $progress
             );
-            $output->writeln(Status::describe($result));
+            $output->writeln($this->run->describe($result));
             return $result['status'] === 'ok' ? Command::SUCCESS : Command::FAILURE;
         } catch (\Throwable $e) {
             $output->writeln('rustprism:convert could not run: ' . $e->getMessage());

@@ -428,8 +428,8 @@ class Binary
                 $read = [$pipes[1], $pipes[2]];
                 $w = null;
                 $e = null;
-                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
                 $wait = max(0.0, min(1.0, $timeout - (microtime(true) - $start)));
+                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
                 if (@stream_select($read, $w, $e, (int) $wait, (int) (($wait - (int) $wait) * 1e6)) !== false) {
                     foreach ($read as $p) {
                         $chunk = (string) fread($p, 65536);

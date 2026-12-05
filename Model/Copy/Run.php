@@ -124,6 +124,47 @@ class Run
     }
 
     /**
+     * The result of a run as one line.
+     *
+     * @param array $result what execute() answered or last() read
+     * @return string
+     */
+    public function describe(array $result): string
+    {
+        $status = (string) ($result['status'] ?? '');
+        if ($status === 'not_ready' || $status === 'locked') {
+            return 'nothing done: ' . ($result['reason'] ?? $status);
+        }
+        $megabytes = static fn (string $name): string
+            => number_format((int) ($result[$name] ?? 0) / 1048576, 1, '.', '') . ' MB';
+        $reasons = [];
+        foreach ((array) ($result['reasons'] ?? []) as $reason => $number) {
+            $reasons[] = $number . ' ' . $reason;
+        }
+        $line = sprintf(
+            '%d pictures seen, %d converted (%s of originals as %s), %d skipped, %d failed%s, '
+            . '%d copies of removed originals removed, %.2f s in the program',
+            (int) ($result['seen'] ?? 0),
+            (int) ($result['done'] ?? 0),
+            $megabytes('bytes_in'),
+            $megabytes('bytes_out'),
+            (int) ($result['skipped'] ?? 0),
+            (int) ($result['failed'] ?? 0),
+            $reasons === [] ? '' : ' (' . implode(', ', $reasons) . ')',
+            (int) ($result['removed'] ?? 0),
+            (float) ($result['seconds'] ?? 0)
+        );
+        if ($status === 'stopped') {
+            return $line . '; stopped: ' . ($result['reason'] ?? '');
+        }
+        if (!empty($result['left'])) {
+            return $line . '; the time budget ended, the next run goes on'
+                . (isset($result['cursor']) ? ' behind ' . $result['cursor'] : '');
+        }
+        return $line . '; the walk is through';
+    }
+
+    /**
      * The work of a run, under the lock.
      *
      * @param float $budget
@@ -155,7 +196,8 @@ class Run
             }
             if ($wanted === 0) {
                 $last = $list === [] ? $picture : $last;
-                if (++$idle % self::LOOK_EVERY === 0 && ($left() ?? 1.0) <= 0) {
+                $idle++;
+                if ($idle % self::LOOK_EVERY === 0 && ($left() ?? 1.0) <= 0) {
                     $totals['left'] = true;
                     break;
                 }
@@ -185,12 +227,13 @@ class Run
     }
 
     /**
-     * Converts the list and empties it; false when the run has to end here (the list stays unconverted
-     * when the budget is used up).
+     * Converts the list and empties it; false when the run has to end here.
      *
-     * @param list<array{path:string, format:string}> $list emptied when it was worked on
+     * When the budget is used up the list stays as it is.
+     *
+     * @param array $list jobs with `path` and `format`; emptied when it was worked on
      * @param callable $left the seconds left of the budget, or null without one
-     * @param array<string, mixed> $totals counted up
+     * @param array $totals counted up
      * @param callable|null $progress
      * @return bool
      */
@@ -235,8 +278,8 @@ class Run
     /**
      * Adds what one list gave to the totals of the run.
      *
-     * @param array<string, mixed> $totals
-     * @param array<string, mixed> $counts
+     * @param array $totals
+     * @param array $counts
      * @return void
      */
     private function add(array &$totals, array $counts): void

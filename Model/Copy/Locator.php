@@ -167,11 +167,10 @@ class Locator implements ResetAfterRequestInterface
     }
 
     /**
-     * Whether a page may offer the copy of a picture: the file is there, has content and is not older
-     * than the original.
+     * Whether a page may offer the copy of a picture.
      *
-     * One look at the copy, and one at the original when there is a copy; both are remembered for the
-     * request.
+     * It may when the file is there, has content and is not older than the original. One look at the
+     * copy, and one at the original when there is a copy; both are remembered for the request.
      *
      * @param string $path
      * @param string $format
@@ -193,8 +192,10 @@ class Locator implements ResetAfterRequestInterface
     }
 
     /**
-     * What is at the path of a copy for an original with this modification time: `copy`, `marker` (an
-     * empty file: tried, no copy), or null when there is nothing or it is older than the original.
+     * What is at the path of a copy for an original with this modification time.
+     *
+     * `copy`, `marker` (an empty file: tried, no copy), or null when there is nothing or it is older
+     * than the original.
      *
      * @param string $path
      * @param string $format
@@ -211,8 +212,9 @@ class Locator implements ResetAfterRequestInterface
     }
 
     /**
-     * The size and modification time of a regular file under the media directory; null when it is
-     * not there.
+     * The size and modification time of a regular file under the media directory.
+     *
+     * Null when it is not there.
      *
      * @param string $path
      * @return array{size:int, mtime:int}|null
@@ -268,8 +270,9 @@ class Locator implements ResetAfterRequestInterface
     }
 
     /**
-     * Leaves the marker that an original was tried and gets no copy: an empty file at the copy's path,
-     * with the original's modification time.
+     * Leaves the marker that an original was tried and gets no copy.
+     *
+     * The marker is an empty file at the copy's path, with the original's modification time.
      *
      * @param string $path
      * @param string $format
