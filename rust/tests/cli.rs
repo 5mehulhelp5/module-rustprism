@@ -368,6 +368,110 @@ fn a_fully_transparent_pixel_comes_out_black() {
     );
 }
 
+/// A progressive JPEG with 4:2:0 chroma, written by the JPEG library itself.
+fn progressive_jpeg(width: usize, height: usize, colour: [u8; 3]) -> Vec<u8> {
+    let mut compress = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
+    compress.set_size(width, height);
+    compress.set_quality(90.0);
+    compress.set_progressive_mode();
+    let mut started = compress.start_compress(Vec::new()).expect("start");
+    started
+        .write_scanlines(&colour.repeat(width * height))
+        .expect("scanlines");
+    started.finish().expect("finish")
+}
+
+#[test]
+fn a_progressive_jpeg_is_read() {
+    let dir = Dir::new();
+    let (source, target) = (dir.path("progressive.jpg"), dir.path("out.jpg"));
+    let bytes = progressive_jpeg(120, 80, [30, 160, 220]);
+    assert_eq!(jpeg_frame(&bytes).0, 0xC2, "the source is progressive");
+    fs::write(&source, bytes).expect("write");
+    let got = results(&one(
+        &source,
+        with(size(&target, 60, 60), "keep_frame", json!(false)),
+    ));
+    assert_eq!(got[0]["status"], "ok", "{}", got[0]);
+    let picture = image::open(&target).expect("decode").into_rgb8();
+    assert_eq!(picture.dimensions(), (60, 40));
+    assert!(
+        near(&picture.get_pixel(30, 20).0, &[30, 160, 220]),
+        "{:?}",
+        picture.get_pixel(30, 20)
+    );
+}
+
+#[test]
+fn a_greyscale_jpeg_is_read_and_written_in_colour_as_the_adapter_does() {
+    let dir = Dir::new();
+    let (source, target) = (dir.path("grey.jpg"), dir.path("out.jpg"));
+    DynamicImage::ImageLuma8(image::GrayImage::from_pixel(90, 60, image::Luma([140])))
+        .save_with_format(&source, ImageFormat::Jpeg)
+        .expect("save jpeg");
+    assert_eq!(
+        jpeg_frame(&fs::read(&source).expect("source")).1.len(),
+        1,
+        "the source has one component"
+    );
+    let got = results(&one(
+        &source,
+        with(size(&target, 30, 30), "keep_frame", json!(false)),
+    ));
+    assert_eq!(got[0]["status"], "ok", "{}", got[0]);
+    let bytes = fs::read(&target).expect("target");
+    assert_eq!(jpeg_frame(&bytes), (0xC2, vec![0x22, 0x11, 0x11]));
+    let picture = image::load_from_memory(&bytes).expect("decode").into_rgb8();
+    assert_eq!(picture.dimensions(), (30, 20));
+    assert!(
+        near(&picture.get_pixel(15, 10).0, &[140, 140, 140]),
+        "{:?}",
+        picture.get_pixel(15, 10)
+    );
+}
+
+#[test]
+fn a_baseline_jpeg_keeps_its_colours_and_is_not_turned_by_an_orientation_tag() {
+    let dir = Dir::new();
+    let (source, target) = (dir.path("tagged.jpg"), dir.path("out.jpg"));
+    let mut plain = Vec::new();
+    DynamicImage::ImageRgb8(RgbImage::from_fn(80, 40, |x, _| {
+        if x < 40 {
+            Rgb([200, 30, 30])
+        } else {
+            Rgb([30, 30, 200])
+        }
+    }))
+    .write_to(&mut std::io::Cursor::new(&mut plain), ImageFormat::Jpeg)
+    .expect("jpeg");
+    assert_eq!(jpeg_frame(&plain).0, 0xC0, "the source is baseline");
+    // An Exif segment that asks viewers to turn the picture a quarter.
+    let mut tagged = plain[..2].to_vec();
+    tagged.extend_from_slice(&[0xFF, 0xE1, 0, 34]);
+    tagged.extend_from_slice(
+        b"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0",
+    );
+    tagged.extend_from_slice(&plain[2..]);
+    fs::write(&source, tagged).expect("write");
+    let got = results(&one(
+        &source,
+        with(size(&target, 40, 40), "keep_frame", json!(false)),
+    ));
+    assert_eq!(got[0]["status"], "ok", "{}", got[0]);
+    let picture = image::open(&target).expect("decode").into_rgb8();
+    assert_eq!(picture.dimensions(), (40, 20), "still landscape");
+    assert!(
+        near(&picture.get_pixel(8, 10).0, &[200, 30, 30]),
+        "{:?}",
+        picture.get_pixel(8, 10)
+    );
+    assert!(
+        near(&picture.get_pixel(32, 10).0, &[30, 30, 200]),
+        "{:?}",
+        picture.get_pixel(32, 10)
+    );
+}
+
 #[test]
 fn the_type_comes_from_the_content_not_the_name() {
     let dir = Dir::new();

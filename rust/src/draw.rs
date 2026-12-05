@@ -214,32 +214,44 @@ fn gd_alpha(alpha: u8) -> u8 {
 }
 
 /// Decodes an original once. Orientation tags and colour profiles are left unapplied, as the adapter
-/// leaves them.
+/// leaves them. A JPEG is read by the same JPEG library family the adapter uses, with its default
+/// settings, into RGB; a PNG keeps its alpha channel, stored the adapter's way.
 pub fn decode(bytes: &[u8]) -> Result<Source, Stop> {
     let kind = sniff(bytes).ok_or_else(|| refused("unsupported_format"))?;
-    let (format, alpha) = match kind {
-        Kind::Jpeg => (ImageFormat::Jpeg, check_jpeg(bytes).map(|()| false)?),
-        Kind::Png => (ImageFormat::Png, check_png(bytes)?),
-    };
-    let decoded = ImageReader::with_format(Cursor::new(bytes), format)
-        .decode()
-        .map_err(|e| failed(format!("decode: {e}")))?;
-    let (width, height) = (decoded.width(), decoded.height());
-    let pixels = match (decoded, alpha) {
-        (image @ (DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_)), false) => {
-            image.into_rgb8().into_raw()
+    let (width, height, alpha, pixels) = match kind {
+        Kind::Jpeg => {
+            check_jpeg(bytes)?;
+            let (width, height, pixels) =
+                decode_jpeg(bytes).map_err(|e| failed(format!("decode: {e}")))?;
+            (width, height, false, pixels)
         }
-        (image @ (DynamicImage::ImageLumaA8(_) | DynamicImage::ImageRgba8(_)), true) => {
-            let mut pixels = image.into_rgba8().into_raw();
-            for p in pixels.as_chunks_mut::<4>().0 {
-                p[3] = gd_alpha(p[3]);
-            }
-            pixels
+        Kind::Png => {
+            let alpha = check_png(bytes)?;
+            let decoded = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png)
+                .decode()
+                .map_err(|e| failed(format!("decode: {e}")))?;
+            let (width, height) = (decoded.width(), decoded.height());
+            let pixels = match (decoded, alpha) {
+                (image @ (DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_)), false) => {
+                    image.into_rgb8().into_raw()
+                }
+                (image @ (DynamicImage::ImageLumaA8(_) | DynamicImage::ImageRgba8(_)), true) => {
+                    let mut pixels = image.into_rgba8().into_raw();
+                    for p in pixels.as_chunks_mut::<4>().0 {
+                        p[3] = gd_alpha(p[3]);
+                    }
+                    pixels
+                }
+                _ => return Err(refused("pixel_format")),
+            };
+            (width, height, alpha, pixels)
         }
-        _ => return Err(refused("pixel_format")),
     };
-    if width == 0 || height == 0 {
-        return Err(failed("empty picture"));
+    if width == 0
+        || height == 0
+        || pixels.len() != width as usize * height as usize * if alpha { 4 } else { 3 }
+    {
+        return Err(failed("decode: unexpected picture size"));
     }
     Ok(Source {
         kind,
@@ -248,6 +260,17 @@ pub fn decode(bytes: &[u8]) -> Result<Source, Stop> {
         alpha,
         pixels,
     })
+}
+
+/// Width, height and RGB pixels of a JPEG. The library reports an error by unwinding, which the
+/// caller catches.
+fn decode_jpeg(bytes: &[u8]) -> io::Result<(u32, u32, Vec<u8>)> {
+    let mut started = mozjpeg::Decompress::new_mem(bytes)?.rgb()?;
+    let size = |v: usize| u32::try_from(v).map_err(io::Error::other);
+    let (width, height) = (size(started.width())?, size(started.height())?);
+    let pixels = started.read_scanlines::<u8>()?;
+    started.finish()?;
+    Ok((width, height, pixels))
 }
 
 /// The pixel rules of one size.
