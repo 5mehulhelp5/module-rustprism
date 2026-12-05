@@ -123,7 +123,7 @@ class RunTest extends TestCase
         $this->assertTrue($first['left']);
         $this->assertSame(16, $first['done'], 'two lists fit the budget');
         $this->assertSame($pictures[15], $first['cursor']);
-        $this->assertSame(['path' => $pictures[15], 'formats' => ['webp']], $this->kit->varFile(Run::CURSOR_FILE));
+        $this->assertSame(['path' => $pictures[15]], $this->kit->varFile(Run::CURSOR_FILE));
         $this->assertSame('none', $this->kit->state($pictures[16]));
 
         $this->kit->clock->step = 0.0;
@@ -133,20 +133,6 @@ class RunTest extends TestCase
         $this->assertSame([4, 4], [$second['seen'], $second['done']], 'only what is behind the place is looked at');
         $this->assertNull($this->kit->varFile(Run::CURSOR_FILE));
         $this->assertSame('copy', $this->kit->state($pictures[19]));
-    }
-
-    public function testThePlaceOfARunForOtherFormatsIsNotUsed(): void
-    {
-        $pictures = $this->pictures(3);
-        mkdir($this->kit->sandbox->root . '/var/rustprism');
-        file_put_contents(
-            $this->kit->sandbox->root . '/var/rustprism/' . Run::CURSOR_FILE,
-            json_encode(['path' => $pictures[1], 'formats' => ['avif']])
-        );
-
-        $result = $this->kit->run()->execute();
-
-        $this->assertSame([3, 3], [$result['seen'], $result['done']]);
     }
 
     public function testAWalkWithNothingToDoAlsoEndsAtItsBudgetAndIsContinued(): void
@@ -177,7 +163,7 @@ class RunTest extends TestCase
         $this->kit->writeCopy('wysiwyg/orphan.jpg');
         mkdir($this->kit->sandbox->root . '/var/rustprism');
         $cursor = $this->kit->sandbox->root . '/var/rustprism/' . Run::CURSOR_FILE;
-        file_put_contents($cursor, json_encode(['path' => 'catalog/product/b.jpg', 'formats' => ['webp']]));
+        file_put_contents($cursor, json_encode(['path' => 'catalog/product/b.jpg']));
 
         $result = $this->kit->run()->execute(0.0, null, 'wysiwyg');
 

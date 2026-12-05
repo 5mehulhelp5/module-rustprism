@@ -18,9 +18,11 @@ use Storeframe\Rustprism\Model\VarFile;
  * removes that note and then clears the copy folder of what belongs to originals that are gone.
  *
  * The budget is checked before every list, and the program may take what is left of the budget and
- * half a minute for a list, so a run ends about half a minute after its budget at the latest. When
- * the program ends badly on a list, its pictures are handed over one at a time, at least one of them
- * whatever the budget, so that a picture the program cannot get through costs the others nothing.
+ * half a minute for a list. When the program ends badly on a list, its pictures are handed over one
+ * at a time, at least one of them whatever the budget and with the program's own limit for one copy
+ * (three minutes), so that a picture the program cannot get through costs the others nothing. A run
+ * therefore ends half a minute after its budget as a rule, and three and a half minutes after it at
+ * the very latest.
  */
 class Run
 {
@@ -180,7 +182,7 @@ class Run
         $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
         $whole = $path === null;
-        $cursor = $whole ? $this->cursor($formats) : null;
+        $cursor = $whole ? $this->cursor() : null;
         $size = max(1, min(self::LIST_MOST, self::LIST_PER_THREAD * $this->converter->threads()));
         $list = [];
         $last = $cursor;
@@ -208,7 +210,7 @@ class Run
                     break;
                 }
                 $last = $picture;
-                $this->keep($whole, $formats, $last);
+                $this->keep($whole, $last);
             }
         }
         if ($totals['status'] === 'ok' && !$totals['left'] && $list !== []) {
@@ -218,7 +220,7 @@ class Run
             $this->varFile->delete(self::CURSOR_FILE);
             $totals['removed'] = $this->walker->clean();
         } elseif ($whole) {
-            $this->keep(true, $formats, $last);
+            $this->keep(true, $last);
             $totals['cursor'] = $last;
         }
         $totals['seconds'] = round((float) $totals['seconds'], 2);
@@ -293,30 +295,27 @@ class Run
     }
 
     /**
-     * The picture an earlier run of the whole directory stopped behind, when it made the same formats.
+     * The picture an earlier run of the whole directory stopped behind.
      *
-     * @param list<string> $formats
      * @return string|null
      */
-    private function cursor(array $formats): ?string
+    private function cursor(): ?string
     {
-        $kept = $this->varFile->read(self::CURSOR_FILE);
-        $path = $kept['path'] ?? null;
-        return is_string($path) && $path !== '' && ($kept['formats'] ?? null) === $formats ? $path : null;
+        $path = $this->varFile->read(self::CURSOR_FILE)['path'] ?? null;
+        return is_string($path) && $path !== '' ? $path : null;
     }
 
     /**
      * Writes down the picture a run of the whole directory has come to.
      *
      * @param bool $whole
-     * @param list<string> $formats
      * @param string|null $path
      * @return void
      */
-    private function keep(bool $whole, array $formats, ?string $path): void
+    private function keep(bool $whole, ?string $path): void
     {
         if ($whole && $path !== null) {
-            $this->varFile->write(self::CURSOR_FILE, ['path' => $path, 'formats' => $formats]);
+            $this->varFile->write(self::CURSOR_FILE, ['path' => $path]);
         }
     }
 }
