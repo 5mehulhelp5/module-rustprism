@@ -76,14 +76,17 @@ class ResizeChainTest extends TestCase
     /**
      * @param array<string, array<string, mixed>> $viewImages
      * @param Binary|null $binary
+     * @param Readiness|null $readiness the real one for a test of its conditions
      * @return void
      */
-    private function wire(array $viewImages, ?Binary $binary = null): void
+    private function wire(array $viewImages, ?Binary $binary = null, ?Readiness $readiness = null): void
     {
         $binary ??= $this->sandbox->binary();
         $filesystem = $this->sandbox->filesystem();
-        $readiness = $this->createStub(Readiness::class);
-        $readiness->method('ready')->willReturnCallback(fn (): bool => $binary->problem() === null);
+        if ($readiness === null) {
+            $readiness = $this->createStub(Readiness::class);
+            $readiness->method('ready')->willReturnCallback(fn (): bool => $binary->problem() === null);
+        }
         $batch = new Batch(
             $binary,
             $this->core,
@@ -258,6 +261,74 @@ class ResizeChainTest extends TestCase
         $this->firstRequest('b.jpg');
         $this->assertFileDoesNotExist($this->sandbox->target('small', 'a.jpg'));
         $this->assertFileExists($this->sandbox->target('small', 'b.jpg'));
+    }
+
+    /**
+     * The real readiness with everything in order; `$hooked` are the types that have plugins.
+     *
+     * @param Binary $binary
+     * @param string[] $hooked
+     * @return Readiness
+     */
+    private function readiness(Binary $binary, array $hooked): Readiness
+    {
+        $scopeConfig = $this->createStub(\Magento\Framework\App\Config\ScopeConfigInterface::class);
+        $scopeConfig->method('isSetFlag')->willReturn(true);
+        $adapterConfig = $this->createStub(\Magento\Framework\Image\Adapter\ConfigInterface::class);
+        $adapterConfig->method('getAdapterAlias')->willReturn('GD2');
+        $interception = $this->createStub(\Magento\Framework\Interception\ConfigInterface::class);
+        $interception->method('hasPlugins')->willReturnCallback(
+            static fn ($type): bool => in_array($type, $hooked, true)
+        );
+        return new Readiness(
+            $scopeConfig,
+            $binary,
+            $this->sandbox->filesystem(),
+            $this->createStub(\Magento\MediaStorage\Helper\File\Storage\Database::class),
+            $adapterConfig,
+            $interception
+        );
+    }
+
+    public function testWithAPluginOnTheImageObjectTheWholeCallIsTheFrameworks(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->wire(
+            ['small' => CoreLikeResize::params(240, 300), 'large' => CoreLikeResize::params(700, 700)],
+            $binary,
+            $this->readiness($binary, [Image::class])
+        );
+        $this->sandbox->original('a.jpg');
+        $this->sandbox->original('c.png', 'png');
+
+        [$count, $errors] = $this->command(['a.jpg', 'c.png']);
+
+        $this->assertSame(2, $count);
+        $this->assertSame(['a.jpg' => '', 'c.png' => ''], $errors);
+        foreach (['a.jpg', 'c.png'] as $name) {
+            $this->assertStringEqualsFile($this->sandbox->target('small', $name), 'drawn by the framework');
+            $this->assertStringEqualsFile($this->sandbox->target('large', $name), 'drawn by the framework');
+        }
+        $this->assertSame(0, $this->sandbox->binaryRuns(), 'the program was not run');
+        $this->assertSame([], $this->savePlugin->events, 'the module\'s adapter was never used');
+        $this->assertCount(4, $this->core->images, 'one image of the framework per picture, as without the module');
+    }
+
+    public function testWithPluginsOnlyOnTheImageAdapterTheProgramDraws(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->wire(
+            ['small' => CoreLikeResize::params(240, 300)],
+            $binary,
+            $this->readiness($binary, [\Magento\Framework\Image\Adapter\AbstractAdapter::class])
+        );
+        $this->sandbox->original('a.jpg');
+
+        [$count, $errors] = $this->command(['a.jpg']);
+
+        $this->assertSame([1, ['a.jpg' => '']], [$count, $errors]);
+        $this->assertStringEqualsFile($this->sandbox->target('small', 'a.jpg'), 'drawn by the program');
+        $this->assertSame([$this->sandbox->target('small', 'a.jpg')], $this->savePlugin->seen('after'));
     }
 
     public function testWithoutABinaryTheFrameworkDrawsEverythingAsBefore(): void

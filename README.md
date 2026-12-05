@@ -30,12 +30,17 @@ with glibc 2.34 or newer, and the GD2 image adapter (Magento's default).
 Other modules keep working without being named or detected:
 
 - Target paths are the ones the resize service computes, with every plugin on them applied.
-- After the program has written a file, the module calls `save($path)` on its own image adapter, built
-  by the object manager. Plugins declared on the image adapter's `save()` (before, around, after; on
-  `Magento\Framework\Image\Adapter\AdapterInterface` or `AbstractAdapter`) therefore run once for that
-  file, with the finished file on disk, as they do after a picture drawn in PHP. The adapter knows the
-  original's path, type and size and the rules that were set, and its protected `_prepareDestination()`
-  answers the target path.
+- **Hooks on the image adapter's save are supported.** After the program has written a file, the module
+  calls `save($path)` on its own image adapter, built by the object manager. Plugins declared on the
+  image adapter's `save()` (before, around, after; on `Magento\Framework\Image\Adapter\AdapterInterface`
+  or `AbstractAdapter`) therefore run once for that file, with the finished file on disk, as they do
+  after a picture drawn in PHP. The adapter knows the original's path, type and size and the rules that
+  were set, and its protected `_prepareDestination()` answers the target path.
+- **Hooks on the image object make the module step back.** A plugin on `Magento\Framework\Image` itself
+  (on `save()`, `resize()` or any other method) expects the picture to be drawn inside the call it
+  wraps, and here the file is made later. When the framework's interception configuration knows any
+  plugin for that type, whatever module declared it, the module hands out the framework's normal image
+  for every picture and the framework draws as if the module were off.
 - Files get the mode a PHP-made file has (0666 less the umask), folders are made by the framework's own
   code.
 
@@ -51,6 +56,7 @@ draws it, in the same run, and nothing else changes:
 | PHP can start a program (`proc_open` and its companions are not in `disable_functions`) | every picture by the framework |
 | media files are plain files on the local file system (no database storage, no other storage driver) | every picture by the framework |
 | the configured image adapter is GD2 | every picture by the framework |
+| no module has a plugin on the image object `Magento\Framework\Image` | every picture by the framework; the status says `another module hooks the image object: core draws` |
 | the original is a JPEG or a PNG by its content | that original by the framework |
 | the original has no more pixels than the GD adapter would open under PHP's `memory_limit`, and no more than 64 million | that original by the framework, which reports a file it refuses in its own words |
 | the size is a plain resize to a width and a height, without a watermark | that size by the framework |
@@ -111,6 +117,7 @@ binary check:  ok
 setting:       on (rustprism/resize/enabled), threads: all cores
 storage:       ok
 image adapter: ok
+image object:  ok
 result:        ACTIVE: the program draws JPEG and PNG product pictures
 last run:      2030-01-02T03:04:05+00:00: 960 pictures asked, 950 drawn by the program, 10 handed to the framework (4 refused, 5 failed, 1 missing), 2 originals with an error, 1.43 s in the program
 ```

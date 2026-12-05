@@ -10,7 +10,9 @@ use Magento\Framework\Filesystem\Directory\WriteInterface;
 use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Filesystem\Driver\Http;
 use Magento\Framework\Filesystem\DriverInterface;
+use Magento\Framework\Image;
 use Magento\Framework\Image\Adapter\ConfigInterface;
+use Magento\Framework\Interception\ConfigInterface as InterceptionConfig;
 use Magento\MediaStorage\Helper\File\Storage\Database;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Binary;
@@ -28,6 +30,11 @@ class ReadinessTest extends TestCase
     private ?string $binaryProblem = null;
 
     /**
+     * @var string[] the types the interception configuration was asked about
+     */
+    private array $hookAsked = [];
+
+    /**
      * @var int how often the binary was checked
      */
     private int $binaryChecks = 0;
@@ -37,13 +44,15 @@ class ReadinessTest extends TestCase
      * @param bool $database
      * @param DriverInterface|null $driver
      * @param string $adapterAlias
+     * @param string[] $hooked the types the interception configuration knows plugins for
      * @return Readiness
      */
     private function readiness(
         array $config = ['rustprism/resize/enabled' => '1'],
         bool $database = false,
         ?DriverInterface $driver = null,
-        string $adapterAlias = 'GD2'
+        string $adapterAlias = 'GD2',
+        array $hooked = []
     ): Readiness {
         $scopeConfig = $this->createStub(ScopeConfigInterface::class);
         $scopeConfig->method('isSetFlag')->willReturnCallback(static fn ($path) => !empty($config[$path]));
@@ -63,7 +72,12 @@ class ReadinessTest extends TestCase
         $databaseHelper->method('checkDbUsage')->willReturn($database);
         $adapterConfig = $this->createStub(ConfigInterface::class);
         $adapterConfig->method('getAdapterAlias')->willReturn($adapterAlias);
-        return new Readiness($scopeConfig, $binary, $filesystem, $databaseHelper, $adapterConfig);
+        $interception = $this->createStub(InterceptionConfig::class);
+        $interception->method('hasPlugins')->willReturnCallback(function ($type) use ($hooked): bool {
+            $this->hookAsked[] = $type;
+            return in_array($type, $hooked, true);
+        });
+        return new Readiness($scopeConfig, $binary, $filesystem, $databaseHelper, $adapterConfig, $interception);
     }
 
     public function testReadyWhenSwitchedOnWithAHealthyBinaryOnLocalFilesAndTheGdAdapter(): void
@@ -74,6 +88,25 @@ class ReadinessTest extends TestCase
         $this->assertNull($readiness->binaryProblem());
         $this->assertNull($readiness->storageProblem());
         $this->assertNull($readiness->adapterProblem());
+        $this->assertNull($readiness->imageHookProblem());
+        $this->assertTrue($readiness->ready());
+        $this->assertSame([Image::class], array_values(array_unique($this->hookAsked)));
+    }
+
+    public function testAPluginOfAnyModuleOnTheImageObjectMeansNotReady(): void
+    {
+        $readiness = $this->readiness(hooked: [Image::class]);
+
+        $this->assertSame('another module hooks the image object: core draws', $readiness->imageHookProblem());
+        $this->assertFalse($readiness->ready());
+        $this->assertSame(0, $this->binaryChecks, 'the cheaper checks come first');
+    }
+
+    public function testPluginsOnOtherTypesDoNotMatter(): void
+    {
+        $readiness = $this->readiness(hooked: [Image\Adapter\AbstractAdapter::class, Image\Factory::class]);
+
+        $this->assertNull($readiness->imageHookProblem());
         $this->assertTrue($readiness->ready());
     }
 

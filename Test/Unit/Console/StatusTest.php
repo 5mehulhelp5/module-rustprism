@@ -16,7 +16,7 @@ use Symfony\Component\Console\Tester\CommandTester;
 class StatusTest extends TestCase
 {
     /**
-     * @param array<string, mixed> $state enabled, threads, binary, storage, adapter, version, lastRun
+     * @param array<string, mixed> $state enabled, threads, binary, storage, adapter, hook, version, lastRun
      * @return CommandTester
      */
     private function show(array $state): CommandTester
@@ -27,6 +27,7 @@ class StatusTest extends TestCase
         $readiness->method('binaryProblem')->willReturn($state['binary'] ?? null);
         $readiness->method('storageProblem')->willReturn($state['storage'] ?? null);
         $readiness->method('adapterProblem')->willReturn($state['adapter'] ?? null);
+        $readiness->method('imageHookProblem')->willReturn($state['hook'] ?? null);
         $binary = $this->createStub(Binary::class);
         $binary->method('path')->willReturn('/module/bin/rustprism-x86_64');
         $binary->method('version')->willReturn($state['version'] ?? null);
@@ -59,6 +60,7 @@ class StatusTest extends TestCase
         $this->assertStringContainsString('setting:       on (rustprism/resize/enabled), threads: all cores', $output);
         $this->assertStringContainsString('storage:       ok', $output);
         $this->assertStringContainsString('image adapter: ok', $output);
+        $this->assertStringContainsString('image object:  ok', $output);
         $this->assertStringContainsString('result:        NOT ACTIVE', $output);
         $this->assertStringContainsString('last run:      none recorded', $output);
         $this->assertSame(1, $tester->getStatusCode());
@@ -115,6 +117,21 @@ class StatusTest extends TestCase
             $output
         );
         $this->assertSame(0, $tester->getStatusCode());
+    }
+
+    public function testAHookOnTheImageObjectIsTheReasonTheFrameworkDraws(): void
+    {
+        $tester = $this->show([
+            'version' => 'rustprism 0.1.0',
+            'hook' => 'another module hooks the image object: core draws',
+        ]);
+
+        $this->assertStringContainsString(
+            'image object:  another module hooks the image object: core draws',
+            $tester->getDisplay()
+        );
+        $this->assertStringContainsString('result:        NOT ACTIVE', $tester->getDisplay());
+        $this->assertSame(1, $tester->getStatusCode());
     }
 
     public function testAStorageOrAdapterProblemIsNotActive(): void

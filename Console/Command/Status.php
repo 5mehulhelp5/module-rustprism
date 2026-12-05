@@ -11,7 +11,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * bin/magento rustprism:status — the binary check, the setting, the storage and adapter checks, and
+ * bin/magento rustprism:status — the binary check, the setting, the storage, adapter and plugin checks, and
  * the counts of the last process that handed pictures to the program. Read-only.
  * Exit code 1 when the setting is on and a check fails (the framework then draws every picture);
  * 0 otherwise, also while switched off.
@@ -50,6 +50,7 @@ class Status extends Command
             'binary check: ' => $this->readiness->binaryProblem(),
             'storage:      ' => $this->readiness->storageProblem(),
             'image adapter:' => $this->readiness->adapterProblem(),
+            'image object: ' => $this->readiness->imageHookProblem(),
         ];
         $enabled = $this->readiness->enabled();
         $threads = $this->readiness->threads();
@@ -66,6 +67,7 @@ class Status extends Command
             . ', threads: ' . ($threads > 0 ? $threads : 'all cores'));
         $output->writeln('storage:       ' . ($problems['storage:      '] ?? 'ok'));
         $output->writeln('image adapter: ' . ($problems['image adapter:'] ?? 'ok'));
+        $output->writeln('image object:  ' . ($problems['image object: '] ?? 'ok'));
         $failed = array_filter($problems) !== [];
         if (!$enabled) {
             $output->writeln('result:        OFF: the framework draws every picture');

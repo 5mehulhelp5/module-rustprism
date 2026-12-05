@@ -8,15 +8,18 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Image\Adapter\AdapterInterface;
+use Magento\Framework\Image;
 use Magento\Framework\Image\Adapter\ConfigInterface;
+use Magento\Framework\Interception\ConfigInterface as InterceptionConfig;
 use Magento\MediaStorage\Helper\File\Storage\Database;
 
 /**
  * Whether the rustprism program may draw in this process.
  *
  * It may when the setting is on, the binary passes its checks, media files are plain files on the
- * local file system (not in the database, not behind another storage driver) and the configured image
- * adapter is GD2, the one whose pictures the program reproduces. The binary is asked every time, and
+ * local file system (not in the database, not behind another storage driver), the configured image
+ * adapter is GD2, the one whose pictures the program reproduces, and no module has a plugin on the
+ * image object. The binary is asked every time, and
  * only when everything else allows it: it notices by itself when its file changed (Model/Binary).
  */
 class Readiness
@@ -30,13 +33,15 @@ class Readiness
      * @param Filesystem $filesystem
      * @param Database $database
      * @param ConfigInterface $adapterConfig
+     * @param InterceptionConfig $interceptionConfig
      */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly Binary $binary,
         private readonly Filesystem $filesystem,
         private readonly Database $database,
-        private readonly ConfigInterface $adapterConfig
+        private readonly ConfigInterface $adapterConfig,
+        private readonly InterceptionConfig $interceptionConfig
     ) {
     }
 
@@ -104,6 +109,24 @@ class Readiness
     }
 
     /**
+     * Null when no module has a plugin on the image object; otherwise that the framework draws.
+     *
+     * A plugin on `Magento\Framework\Image` expects the picture to be decoded, drawn and saved inside
+     * the call it wraps. The recording image only notes those calls and the file is made later, so such
+     * a plugin would run before its file exists. Which module, and on which method, plays no part: the
+     * framework's interception configuration is asked whether the type has any plugin at all.
+     *
+     * @return string|null
+     */
+    public function imageHookProblem(): ?string
+    {
+        if ($this->interceptionConfig->hasPlugins(Image::class)) {
+            return 'another module hooks the image object: core draws';
+        }
+        return null;
+    }
+
+    /**
      * Whether the program may draw.
      *
      * @return bool
@@ -113,6 +136,7 @@ class Readiness
         return $this->enabled()
             && $this->storageProblem() === null
             && $this->adapterProblem() === null
+            && $this->imageHookProblem() === null
             && $this->binaryProblem() === null;
     }
 }
