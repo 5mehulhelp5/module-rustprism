@@ -29,8 +29,12 @@ One job is one copy:
 | `quality` | AVIF 65, WebP 80 | 1 to 100 |
 | `min_saving_percent` | 10 | 0 to 99: the copy is written only when it is at least this much smaller than the original file |
 
-A copy has the size of its original. An AVIF is written at speed 6, 8 bits deep and marked as sRGB, its alpha channel at the colour quality; a WebP is lossy (the library's method 4) and stores an alpha channel exactly. A
-PNG's alpha channel is kept in both, and left out when every pixel is opaque. Result on stdout, one
+A copy has the size of its original. An AVIF is written at speed 6, 8 bits deep and marked as sRGB,
+its alpha channel at the colour quality; a WebP is lossy (the library's method 4) and stores an alpha
+channel exactly. Every kind of PNG is read and expanded to 8 bits of RGB or RGBA first: a palette
+becomes its colours, transparency named for palette entries or for one colour becomes an alpha
+channel, greyscale of 1, 2 or 4 bits is widened and 16 bits are reduced. An alpha channel is kept in
+both formats, and left out when every pixel is opaque. Result on stdout, one
 entry per job in input order:
 
 ```json
@@ -49,8 +53,7 @@ Exit status 0 means the list was processed, 2 a usage error or an unreadable job
 field or a field of the wrong type makes the whole list unreadable.
 
 Refused in an original: file types other than JPEG and PNG by their content (`unsupported_format`;
-`already_modern_format` for a WebP or AVIF, whatever its name), palette PNGs, PNGs with a transparent
-colour key or a bit depth other than 8, CMYK JPEGs, JPEGs that are not 8-bit baseline or progressive,
+`already_modern_format` for a WebP or AVIF, whatever its name), CMYK JPEGs, JPEGs that are not 8-bit baseline or progressive,
 JPEGs stored as plain RGB, JPEGs without their end marker, `animated` (a PNG with more than one
 frame), `orientation` (an Exif orientation other than upright: a browser turns the original and would
 not turn the copy), `colour_profile` (see below), and originals with more pixels than the cap or a
@@ -124,7 +127,7 @@ header gave stops before it takes memory for the pixels.
 
 Decoding an original is counted as its file plus, per pixel, 3 bytes for a baseline JPEG, 9 for a
 progressive JPEG (the library keeps its coefficients), 4 for a PNG and 6 for a PNG with an alpha
-channel. Measured peaks for 24 million pixels: 71, 139, 70 and 93 MiB. The originals decoded at the same
+channel (9 and 12 for a 16-bit PNG, not measured). Measured peaks for 24 million pixels: 71, 139, 70 and 93 MiB. The originals decoded at the same
 time may take 1 GiB together (a fixed budget), each of them that budget divided by the threads.
 An original that needs more than that share is converted after the others, alone; at the default cap
 that is at most 576 MB for one progressive JPEG.

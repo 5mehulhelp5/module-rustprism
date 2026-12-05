@@ -56,9 +56,10 @@ file is taken as private and is not entered either, whichever module made it. A 
 is not entered. A picture of more than 25 million pixels gets a marker, so that one huge upload
 cannot use up the memory of a small server. A copy that could not be written (a full disk) leaves no
 marker and is tried again by the next run. The program converts
-only what it reproduces faithfully: animated PNGs, palette PNGs, pictures with an Exif rotation,
-pictures with a colour profile other than sRGB and the other kinds listed in `rust/README.md` get a
-marker and stay as they are.
+only what it reproduces faithfully. Every kind of PNG is read (palette PNGs as PNG optimisers write
+them, with their transparency; 16-bit and low-depth ones), but animated PNGs, pictures with an Exif
+rotation, pictures with a colour profile other than sRGB and the other kinds listed in
+`rust/README.md` get a marker and stay as they are.
 
 ### The background job
 
@@ -260,8 +261,8 @@ took 13 s. `rustprism:status` counts by the same walk: 4.0 s and 5.8 s.
 
 **Making the copies.** 1,326 pictures of a sample catalog (32 MB, most of them resized product
 pictures) on 2 threads: 23 s in the program for WebP (9.8 MB, 31 % of the originals) and 257 s for
-AVIF (6.4 MB, 21 %). 7 pictures got a WebP marker and 24 an AVIF marker (palette PNGs, damaged files,
-copies that were not 10 % smaller).
+AVIF (6.4 MB, 21 %). 7 pictures got a WebP marker and 24 an AVIF marker (damaged files, copies that were not
+10 % smaller, and palette PNGs, which the program did not convert yet when this was measured).
 
 **Rendering a page.** The rewriter takes 3 to 7 ms for pages of 40 to 138 KB with 2 to 17 images,
 most of it reading the tags; a look at a file is about a hundredth of a millisecond.

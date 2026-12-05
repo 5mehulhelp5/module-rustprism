@@ -312,6 +312,7 @@ mod tests {
             height,
             alpha: false,
             progressive,
+            deep: false,
         }
     }
 
@@ -422,5 +423,12 @@ mod tests {
         );
         assert_eq!(png.decode_bytes(), 4 * pixels);
         assert_eq!(alpha.decode_bytes(), 6 * pixels);
+        let deep = source::Header { deep: true, ..png };
+        let deep_alpha = source::Header {
+            deep: true,
+            ..alpha
+        };
+        assert_eq!(deep.decode_bytes(), 9 * pixels);
+        assert_eq!(deep_alpha.decode_bytes(), 12 * pixels);
     }
 }

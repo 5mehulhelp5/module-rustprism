@@ -26,6 +26,8 @@ pub struct Header {
     pub alpha: bool,
     /// A progressive JPEG: the JPEG library keeps every coefficient in memory while it decodes.
     pub progressive: bool,
+    /// A PNG of sixteen bits a sample: it is decoded at that depth and then reduced to eight.
+    pub deep: bool,
 }
 
 impl Header {
@@ -35,14 +37,17 @@ impl Header {
 
     /// The most memory decoding takes, in bytes, on top of the file itself: the decoded pixels (three
     /// bytes each, four with an alpha channel), for a progressive JPEG the library's coefficients (at
-    /// most three components of two bytes per pixel), and for a greyscale PNG the copy it is widened
-    /// from (one byte per pixel, two with an alpha channel).
+    /// most three components of two bytes per pixel), for a greyscale PNG the copy it is widened
+    /// from (one byte per pixel, two with an alpha channel), and for a sixteen-bit PNG the pixels at
+    /// that depth (six bytes each, eight with an alpha channel).
     pub fn decode_bytes(&self) -> u64 {
-        let per_pixel = match (self.kind, self.progressive, self.alpha) {
+        let per_pixel = match (self.kind, self.progressive || self.deep, self.alpha) {
             (Kind::Jpeg, false, _) => 3,
             (Kind::Jpeg, true, _) => 3 + 6,
-            (Kind::Png, _, false) => 3 + 1,
-            (Kind::Png, _, true) => 4 + 2,
+            (Kind::Png, false, false) => 3 + 1,
+            (Kind::Png, false, true) => 4 + 2,
+            (Kind::Png, true, false) => 3 + 6,
+            (Kind::Png, true, true) => 4 + 8,
         };
         self.pixels().saturating_mul(per_pixel)
     }
@@ -126,10 +131,11 @@ fn check_jpeg(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
     }
 }
 
-/// Refuses the PNGs that are not decoded here: a palette, a transparent colour without an
-/// alpha channel, and any bit depth but eight. Returns the width and height of the header and whether
-/// the file has an alpha channel.
-fn check_png(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
+/// Reads the header of a PNG. Every kind the format knows is decoded: greyscale, colour and palette,
+/// at any bit depth, with an alpha channel or with transparency named for a colour or for palette
+/// entries (which is decoded into an alpha channel). Returns the width and height of the header,
+/// whether the decoded picture has an alpha channel, and whether it has sixteen bits a sample.
+fn check_png(bytes: &[u8]) -> Result<(u32, u32, bool, bool), Stop> {
     let damaged = || failed("png header unreadable");
     if bytes.get(12..16) != Some(b"IHDR".as_slice()) {
         return Err(damaged());
@@ -138,19 +144,24 @@ fn check_png(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
         *bytes.get(24).ok_or_else(damaged)?,
         *bytes.get(25).ok_or_else(damaged)?,
     );
-    if colour == 3 {
-        return Err(refused("palette_png"));
+    let known = match colour {
+        0 => matches!(depth, 1 | 2 | 4 | 8 | 16),
+        3 => matches!(depth, 1 | 2 | 4 | 8),
+        2 | 4 | 6 => matches!(depth, 8 | 16),
+        _ => false,
+    };
+    if !known {
+        return Err(damaged());
     }
-    if depth != 8 {
-        return Err(refused("png_bit_depth"));
-    }
-    let mut at = 8;
+    let (mut at, mut transparency) = (8, false);
     while let Some(head) = bytes.get(at..at + 8) {
         let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
         match &head[4..8] {
-            b"tRNS" => return Err(refused("png_transparent_colour")),
             b"IDAT" => break,
-            _ => at = at.saturating_add(len).saturating_add(12),
+            name => {
+                transparency |= name == b"tRNS";
+                at = at.saturating_add(len).saturating_add(12);
+            }
         }
     }
     let be32 = |at: usize| {
@@ -161,25 +172,22 @@ fn check_png(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
             .ok_or_else(damaged)
     };
     let (width, height) = (be32(16)?, be32(20)?);
-    match colour {
-        0 | 2 => Ok((width, height, false)),
-        4 | 6 => Ok((width, height, true)),
-        _ => Err(damaged()),
-    }
+    let alpha = transparency || matches!(colour, 4 | 6);
+    Ok((width, height, alpha, depth == 16))
 }
 
 /// Reads a file's header and refuses what is not decoded here. Nothing is decoded and no memory is
 /// taken for pixels, so the caller can weigh the picture's size before it decodes.
 pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
     let kind = sniff(bytes).ok_or_else(|| refused("unsupported_format"))?;
-    let (width, height, alpha, progressive) = match kind {
+    let (width, height, alpha, progressive, deep) = match kind {
         Kind::Jpeg => {
             let (width, height, progressive) = check_jpeg(bytes)?;
-            (width, height, false, progressive)
+            (width, height, false, progressive, false)
         }
         Kind::Png => {
-            let (width, height, alpha) = check_png(bytes)?;
-            (width, height, alpha, false)
+            let (width, height, alpha, deep) = check_png(bytes)?;
+            (width, height, alpha, false, deep)
         }
     };
     Ok(Header {
@@ -188,13 +196,16 @@ pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
         height,
         alpha,
         progressive,
+        deep,
     })
 }
 
 /// Decodes an original once; the caller has weighed `header` (from `inspect`) against its limits.
 /// Orientation tags and colour profiles are left unapplied (the caller refuses the pictures that
-/// need them). A JPEG is read by the libjpeg family with its default settings, into RGB; a PNG keeps
-/// its alpha channel as the file has it. A decoder that finds another size than the header gave
+/// need them). A JPEG is read by the libjpeg family with its default settings, into RGB. A PNG is
+/// expanded to eight bits a sample of RGB, or of RGBA when the file has an alpha channel or names
+/// transparency: palette entries become their colours, low depths are widened and sixteen bits are
+/// reduced; the alpha values are the file's own. A decoder that finds another size than the header gave
 /// stops before it takes memory for the pixels.
 pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
     let (kind, alpha) = (header.kind, header.alpha);
@@ -216,14 +227,13 @@ pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
             let _ = decoder.set_limits(image::Limits::no_limits());
             let decoded =
                 DynamicImage::from_decoder(decoder).map_err(|e| failed(format!("decode: {e}")))?;
-            match (decoded, alpha) {
-                (image @ (DynamicImage::ImageLuma8(_) | DynamicImage::ImageRgb8(_)), false) => {
-                    image.into_rgb8().into_raw()
-                }
-                (image @ (DynamicImage::ImageLumaA8(_) | DynamicImage::ImageRgba8(_)), true) => {
-                    image.into_rgba8().into_raw()
-                }
-                _ => return Err(refused("pixel_format")),
+            if decoded.color().has_alpha() != alpha {
+                return Err(failed("decode: unexpected pixel format"));
+            }
+            if alpha {
+                decoded.into_rgba8().into_raw()
+            } else {
+                decoded.into_rgb8().into_raw()
             }
         }
     };

@@ -703,21 +703,17 @@ fn sources_that_are_not_decoded_here_are_not_converted() {
     cmyk.extend_from_slice(&[0xFF, 0xD9]);
     assert_stopped("cmyk.jpg", &cmyk, "refused", "cmyk_jpeg");
 
-    let mut palette = b"\x89PNG\r\n\x1a\n".to_vec();
-    palette.extend(png_chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 8, 3, 0, 0, 0]));
-    palette.extend(png_chunk(b"IDAT", &[0; 8]));
-    assert_stopped("palette.png", &palette, "refused", "palette_png");
+    // A palette PNG without its palette and with picture data that is none.
+    let mut damaged = b"\x89PNG\r\n\x1a\n".to_vec();
+    damaged.extend(png_chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 8, 3, 0, 0, 0]));
+    damaged.extend(png_chunk(b"IDAT", &[0; 8]));
+    assert_stopped("damaged.png", &damaged, "failed", "decode");
 
-    let mut deep = b"\x89PNG\r\n\x1a\n".to_vec();
-    deep.extend(png_chunk(
-        b"IHDR",
-        &[0, 0, 0, 4, 0, 0, 0, 4, 16, 2, 0, 0, 0],
-    ));
-    deep.extend(png_chunk(b"IDAT", &[0; 8]));
-    assert_stopped("deep.png", &deep, "refused", "png_bit_depth");
-
-    let keyed = png_with(&png, &[png_chunk(b"tRNS", &[0, 1, 0, 2, 0, 3])]);
-    assert_stopped("keyed.png", &keyed, "refused", "png_transparent_colour");
+    // A bit depth the format does not know for this kind of picture.
+    let mut odd = b"\x89PNG\r\n\x1a\n".to_vec();
+    odd.extend(png_chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 4, 2, 0, 0, 0]));
+    odd.extend(png_chunk(b"IDAT", &[0; 8]));
+    assert_stopped("odd.png", &odd, "failed", "png header unreadable");
 
     let jpeg = jpeg_bytes(&photo(32, 24));
     assert_stopped(
@@ -726,6 +722,215 @@ fn sources_that_are_not_decoded_here_are_not_converted() {
         "refused",
         "jpeg_not_exact",
     );
+}
+
+/// A PNG written by hand, of any kind the format knows: `rows` are the packed scanlines without their
+/// filter bytes, `chunks` go between the header and the picture data.
+fn raw_png(
+    size: (u32, u32),
+    depth: u8,
+    colour: u8,
+    chunks: &[Vec<u8>],
+    rows: &[Vec<u8>],
+) -> Vec<u8> {
+    let mut header = size.0.to_be_bytes().to_vec();
+    header.extend_from_slice(&size.1.to_be_bytes());
+    header.extend_from_slice(&[depth, colour, 0, 0, 0]);
+    let mut lines = Vec::new();
+    for row in rows {
+        lines.push(0);
+        lines.extend_from_slice(row);
+    }
+    let mut packer = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    packer.write_all(&lines).expect("pack");
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    out.extend(png_chunk(b"IHDR", &header));
+    chunks.iter().for_each(|chunk| out.extend_from_slice(chunk));
+    // A long comment, so that a copy of these flat pictures is smaller than the file.
+    let mut comment = b"Comment\0".to_vec();
+    comment.resize(4000, b'.');
+    out.extend(png_chunk(b"tEXt", &comment));
+    out.extend(png_chunk(b"IDAT", &packer.finish().expect("pack")));
+    out.extend(png_chunk(b"IEND", &[]));
+    out
+}
+
+const BANDS_SIZE: (u32, u32) = (64, 48);
+
+/// The band, 0 to 3 from the left, a column of a banded test picture lies in.
+fn band(x: u32) -> usize {
+    (x * 4 / BANDS_SIZE.0) as usize
+}
+
+/// The rows of a banded picture: `pixel` gives the bytes of one pixel of a band.
+fn band_rows(pixel: impl Fn(usize) -> Vec<u8>) -> Vec<Vec<u8>> {
+    (0..BANDS_SIZE.1)
+        .map(|_| (0..BANDS_SIZE.0).flat_map(|x| pixel(band(x))).collect())
+        .collect()
+}
+
+/// Converts a banded PNG to both formats and compares the decoded copies with the expanded original:
+/// `wanted` is the RGBA of each band. A WebP has every alpha value exactly; colours are compared in
+/// the middle of each band that is not fully transparent.
+fn assert_bands(name: &str, png: &[u8], wanted: [[u8; 4]; 4]) {
+    let dir = Dir::new();
+    let source = dir.path(name);
+    fs::write(&source, png).expect("write source");
+    let transparent = wanted.iter().any(|band| band[3] < 255);
+    for format in ["avif", "webp"] {
+        let target = dir.path(&format!("out.{format}"));
+        let job = with(
+            job(&source, &target, format),
+            "min_saving_percent",
+            json!(0),
+        );
+        let got = results(&[job]);
+        assert_eq!(got[0]["status"], "ok", "{name} {format}: {}", got[0]);
+        let copy = decode(&target);
+        assert_eq!((copy.width, copy.height), BANDS_SIZE, "{name} {format}");
+        assert_eq!(copy.alpha, transparent, "{name} {format} alpha channel");
+        for (n, want) in wanted.iter().enumerate() {
+            let x = u32::try_from(n).expect("band") * 16 + 8;
+            let middle = copy.at(x, BANDS_SIZE.1 / 2);
+            assert!(
+                middle[3].abs_diff(want[3]) <= 16,
+                "{name} {format} band {n} alpha: {middle:?}"
+            );
+            if want[3] > 0 {
+                assert!(
+                    near(&middle[..3], &want[..3], 16),
+                    "{name} {format} band {n}: {middle:?} for {want:?}"
+                );
+            }
+        }
+        if format == "webp" {
+            for y in 0..BANDS_SIZE.1 {
+                for x in 0..BANDS_SIZE.0 {
+                    assert_eq!(
+                        copy.at(x, y)[3],
+                        wanted[band(x)][3],
+                        "{name} alpha at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+const BAND_COLOURS: [[u8; 3]; 4] = [[200, 40, 40], [40, 160, 60], [40, 60, 200], [230, 230, 230]];
+
+fn opaque_bands() -> [[u8; 4]; 4] {
+    BAND_COLOURS.map(|c| [c[0], c[1], c[2], 255])
+}
+
+#[test]
+fn a_palette_png_is_expanded_to_its_colours() {
+    let palette = png_chunk(b"PLTE", &BAND_COLOURS.concat());
+    let eight = band_rows(|band| vec![u8::try_from(band).expect("index")]);
+    assert_bands(
+        "palette8.png",
+        &raw_png(BANDS_SIZE, 8, 3, std::slice::from_ref(&palette), &eight),
+        opaque_bands(),
+    );
+    // Two bits an entry: four pixels in a byte.
+    let two: Vec<Vec<u8>> = (0..BANDS_SIZE.1)
+        .map(|_| {
+            (0..BANDS_SIZE.0 / 4)
+                .map(|byte| {
+                    let index = u8::try_from(band(byte * 4)).expect("index");
+                    index << 6 | index << 4 | index << 2 | index
+                })
+                .collect()
+        })
+        .collect();
+    assert_bands(
+        "palette2.png",
+        &raw_png(BANDS_SIZE, 2, 3, &[palette], &two),
+        opaque_bands(),
+    );
+}
+
+#[test]
+fn a_palette_png_with_transparent_entries_keeps_their_transparency() {
+    let palette = png_chunk(b"PLTE", &BAND_COLOURS.concat());
+    // The first entry is fully transparent, the second half; the others have no entry and are opaque.
+    let transparency = png_chunk(b"tRNS", &[0, 128]);
+    let rows = band_rows(|band| vec![u8::try_from(band).expect("index")]);
+    let mut wanted = opaque_bands();
+    wanted[0][3] = 0;
+    wanted[1][3] = 128;
+    assert_bands(
+        "palette-alpha.png",
+        &raw_png(BANDS_SIZE, 8, 3, &[palette, transparency], &rows),
+        wanted,
+    );
+}
+
+#[test]
+fn a_sixteen_bit_png_is_reduced_to_eight_bits() {
+    let wide = |value: u8| (u16::from(value) * 257).to_be_bytes();
+    let colour = band_rows(|band| BAND_COLOURS[band].iter().flat_map(|c| wide(*c)).collect());
+    assert_bands(
+        "deep.png",
+        &raw_png(BANDS_SIZE, 16, 2, &[], &colour),
+        opaque_bands(),
+    );
+    let alphas = [0, 128, 255, 255];
+    let with_alpha = band_rows(|band| {
+        let mut pixel: Vec<u8> = BAND_COLOURS[band].iter().flat_map(|c| wide(*c)).collect();
+        pixel.extend_from_slice(&wide(alphas[band]));
+        pixel
+    });
+    let mut wanted = opaque_bands();
+    (0..4).for_each(|band| wanted[band][3] = alphas[band]);
+    assert_bands(
+        "deep-alpha.png",
+        &raw_png(BANDS_SIZE, 16, 6, &[], &with_alpha),
+        wanted,
+    );
+}
+
+#[test]
+fn a_colour_named_as_transparent_becomes_an_alpha_channel() {
+    // In colour: the first band's colour is the transparent one.
+    let key = png_chunk(b"tRNS", &[0, 200, 0, 40, 0, 40]);
+    let colour = band_rows(|band| BAND_COLOURS[band].to_vec());
+    let mut wanted = opaque_bands();
+    wanted[0][3] = 0;
+    assert_bands(
+        "keyed.png",
+        &raw_png(BANDS_SIZE, 8, 2, &[key], &colour),
+        wanted,
+    );
+    // In greyscale: the level 230 of the last band.
+    let greys = [20, 90, 160, 230];
+    let key = png_chunk(b"tRNS", &[0, 230]);
+    let grey = band_rows(|band| vec![greys[band]]);
+    let mut wanted = greys.map(|g| [g, g, g, 255]);
+    wanted[3][3] = 0;
+    assert_bands(
+        "keyed-grey.png",
+        &raw_png(BANDS_SIZE, 8, 0, &[key], &grey),
+        wanted,
+    );
+}
+
+#[test]
+fn a_greyscale_png_of_few_bits_is_widened() {
+    // Four bits a pixel: two pixels in a byte; the levels 1, 6, 10 and 15 of 15.
+    let levels = [1u8, 6, 10, 15];
+    let rows: Vec<Vec<u8>> = (0..BANDS_SIZE.1)
+        .map(|_| {
+            (0..BANDS_SIZE.0 / 2)
+                .map(|byte| {
+                    let level = levels[band(byte * 2)];
+                    level << 4 | level
+                })
+                .collect()
+        })
+        .collect();
+    let wanted = levels.map(|l| [l * 17, l * 17, l * 17, 255]);
+    assert_bands("grey4.png", &raw_png(BANDS_SIZE, 4, 0, &[], &rows), wanted);
 }
 
 #[test]
