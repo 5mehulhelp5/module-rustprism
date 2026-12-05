@@ -1,0 +1,114 @@
+# Rustprism
+
+Resized product pictures for Magento 2 and Mage-OS, drawn by a small Rust program on all processor cores.
+
+`bin/magento catalog:images:resize` and the first request of a missing picture (`pub/get.php`, and the
+resize queue consumer) normally decode the original once per size and draw on one core. With this module
+the resize service still decides everything it decides today: which originals and sizes, which files
+already exist, every target path. Only the drawing moves: each original is decoded once and all its
+sizes are drawn in parallel. Pictures are visually equal to the ones the GD adapter makes, not
+byte-identical.
+
+Requires Magento 2.4.8 to 2.4.9 or Mage-OS 3.5 to 3.6, PHP 8.1 to 8.5, a Linux host on x86_64 or aarch64
+with glibc 2.34 or newer, and the GD2 image adapter (Magento's default).
+
+## How it works
+
+| Part | What it does |
+|---|---|
+| `etc/di.xml` | gives `Magento\MediaStorage\Service\ImageResize`, and nothing else, the module's image factory and one plugin |
+| `Model/Image/Factory.php` | hands out a recording image when the program may draw this file; otherwise it is the framework's factory |
+| `Model/Image/RecordingImage.php` | records the rules, the resize and the target path instead of decoding and drawing |
+| `Model/Batch.php` | makes the target folders, runs the program once over the recorded pictures, then fires the save hooks and the fallback |
+| `Plugin/FlushBatch.php` | flushes the batch after one original (first request, queue message) or every 16 originals (command) |
+| `Model/Image/Adapter.php` | an image adapter that draws nothing; its `save()` is called for every file the program made |
+| `Model/Binary.php` | finds the binary for the host, checks its sha256 pin and exact version, runs it without a shell |
+| `Model/Readiness.php` | the conditions below |
+| `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
+
+Other modules keep working without being named or detected:
+
+- Target paths are the ones the resize service computes, with every plugin on them applied.
+- After the program has written a file, the module calls `save($path)` on its own image adapter, built
+  by the object manager. Plugins declared on the image adapter's `save()` (before, around, after; on
+  `Magento\Framework\Image\Adapter\AdapterInterface` or `AbstractAdapter`) therefore run once for that
+  file, with the finished file on disk, as they do after a picture drawn in PHP. The adapter knows the
+  original's path, type and size and the rules that were set, and its protected `_prepareDestination()`
+  answers the target path.
+- Files get the mode a PHP-made file has (0666 less the umask), folders are made by the framework's own
+  code.
+
+## When the framework draws instead
+
+The program draws a picture only when all of this holds; in every other case the framework's image code
+draws it, in the same run, and nothing else changes:
+
+| Condition | Otherwise |
+|---|---|
+| the setting is on | the module does nothing |
+| the binary is present, executable, matches its sha256 pin and reports the accepted version (checked once per process) | every picture by the framework |
+| media files are plain files on the local file system (no database storage, no other storage driver) | every picture by the framework |
+| the configured image adapter is GD2 | every picture by the framework |
+| the original is a JPEG or a PNG by its content | that original by the framework |
+| the size is a plain resize to a width and a height, without a watermark | that size by the framework |
+| the program drew it and the file is there afterwards | that size by the framework, with the calls that were recorded, in their order |
+
+The program refuses what it cannot reproduce exactly (for example palette PNGs and CMYK JPEGs; the list
+is in `rust/README.md`) instead of approximating it.
+
+Errors are reported where the framework reports them: the resize command lists a failed original with
+its message and goes on with the next one; a first request or a queue message gets the framework's
+exception. If the resize service itself throws, the pictures recorded so far are dropped, so nothing
+carries over into a later call.
+
+## Settings
+
+Stores > Configuration > Advanced > System > Rustprism, default scope only.
+
+| Setting | Path | Default |
+|---|---|---|
+| Resize product pictures with Rustprism | `rustprism/resize/enabled` | No |
+| Processor cores for resizing | `rustprism/resize/threads` | `0` (all cores) |
+
+```
+bin/magento config:set rustprism/resize/enabled 1
+bin/magento cache:clean config
+```
+
+Long-running processes (queue consumers) read the setting and check the binary when they start.
+
+## Status
+
+```
+bin/magento rustprism:status
+```
+
+```
+binary:        /var/www/html/vendor/storeframe/module-rustprism/bin/rustprism-x86_64
+version:       rustprism 0.1.0 (accepted: rustprism 0.1.0)
+binary check:  ok
+setting:       on (rustprism/resize/enabled), threads: all cores
+storage:       ok
+image adapter: ok
+result:        ACTIVE: the program draws JPEG and PNG product pictures
+last run:      2030-01-02T03:04:05+00:00: 960 pictures asked, 950 drawn by the program, 10 handed to the framework (4 refused, 5 failed, 1 missing), 2 originals with an error, 1.43 s in the program
+```
+
+`result` is `ACTIVE`, `OFF` (setting off) or `NOT ACTIVE` (setting on and a check failed; the line of
+that check says why, for example `binary missing: …`). The exit code is 1 for `NOT ACTIVE`, 0 otherwise.
+`last run` holds the totals of the last process that handed pictures to the program, kept in
+`var/rustprism/last_run.json`.
+
+## For developers
+
+PHP unit tests are PHPUnit tests (PHPUnit 9.6 to 12) in the Magento layout. They need no binary, no GD
+and no database: the program is replaced by a stand-in script with the same interface, and originals
+are files with a header only. Run them from a Magento or Mage-OS project that has the module in
+`app/code/Storeframe/Rustprism` (or in `vendor/`), with Magento's unit test configuration:
+
+```
+cd dev/tests/unit && ../../../vendor/bin/phpunit -c phpunit.xml.dist ../../../app/code/Storeframe/Rustprism/Test/Unit
+```
+
+The Rust tests, the release build and the comparison against the real GD adapter (`Test/golden`) are
+described in `rust/README.md`.
