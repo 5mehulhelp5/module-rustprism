@@ -507,6 +507,14 @@ fn rules_that_are_not_drawn_here_are_refused() {
         &dir,
         "a.jpg",
         &photo,
+        |s| with(s, "quality", json!(23)),
+        "refused",
+        "quality_out_of_range",
+    );
+    assert_stopped(
+        &dir,
+        "a.jpg",
+        &photo,
         |s| {
             with(
                 with(s, "width", json!(70_000)),

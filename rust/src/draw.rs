@@ -321,14 +321,25 @@ pub fn area_resize(
     let sums = if alpha { 5 } else { 3 };
     let (columns, rows) = (spans(src_width, width), spans(src_height, height));
 
-    let mut wide = vec![0f32; src_height * width * sums];
-    wide.par_chunks_mut(width * sums)
-        .zip(src.par_chunks(src_width * bytes))
-        .for_each(|(out, line)| {
-            for (out, (first, shares)) in out.chunks_exact_mut(sums).zip(&columns) {
-                let mut acc = [0f32; 5];
-                for (p, share) in line[first * bytes..].chunks_exact(bytes).zip(shares) {
-                    if alpha {
+    // Rows first: a source row enters whole into the one or two output rows it belongs to, which the
+    // compiler turns into wide arithmetic. The columns are then reduced on that single row of sums.
+    let mut scaled = vec![0u8; width * height * bytes];
+    scaled
+        .par_chunks_mut(width * bytes)
+        .zip(&rows)
+        .for_each(|(out, (first, shares))| {
+            let mut tall = vec![0f32; src_width * sums];
+            for (line, share) in src[first * src_width * bytes..]
+                .chunks_exact(src_width * bytes)
+                .zip(shares)
+            {
+                if alpha {
+                    for (acc, p) in tall
+                        .as_chunks_mut::<5>()
+                        .0
+                        .iter_mut()
+                        .zip(line.as_chunks::<4>().0)
+                    {
                         let stored = 127.0 - f32::from(p[3] >> 1);
                         let opacity = (127.0 - stored) * share;
                         acc[0] += f32::from(p[0]) * opacity;
@@ -336,28 +347,20 @@ pub fn area_resize(
                         acc[2] += f32::from(p[2]) * opacity;
                         acc[3] += stored * share;
                         acc[4] += opacity;
-                    } else {
-                        acc[0] += f32::from(p[0]) * share;
-                        acc[1] += f32::from(p[1]) * share;
-                        acc[2] += f32::from(p[2]) * share;
                     }
+                } else {
+                    tall.iter_mut()
+                        .zip(line)
+                        .for_each(|(acc, v)| *acc += f32::from(*v) * share);
                 }
-                out.copy_from_slice(&acc[..sums]);
             }
-        });
-
-    let mut scaled = vec![0u8; width * height * bytes];
-    let line = width * sums;
-    scaled
-        .par_chunks_mut(width * bytes)
-        .zip(&rows)
-        .for_each(|(out, (first, shares))| {
-            let mut acc = vec![0f32; line];
-            for (k, share) in shares.iter().enumerate() {
-                let from = &wide[(first + k) * line..(first + k + 1) * line];
-                acc.iter_mut().zip(from).for_each(|(a, v)| *a += v * share);
-            }
-            for (out, acc) in out.chunks_exact_mut(bytes).zip(acc.chunks_exact(sums)) {
+            for (out, (first, shares)) in out.chunks_exact_mut(bytes).zip(&columns) {
+                let mut acc = [0f32; 5];
+                for (sums_here, share) in tall[first * sums..].chunks_exact(sums).zip(shares) {
+                    acc.iter_mut()
+                        .zip(sums_here)
+                        .for_each(|(a, v)| *a += v * share);
+                }
                 if alpha {
                     let opacity = acc[4];
                     let colour = |sum: f32| {
@@ -451,59 +454,25 @@ pub fn render(source: &Source, g: Geometry, paint: Paint) -> Result<Frame, Stop>
 /// 4:2:0 chroma at the given quality, or an interlaced PNG at the highest compression level.
 pub fn encode(kind: Kind, frame: &Frame, quality: u8) -> Result<Vec<u8>, Stop> {
     match kind {
-        Kind::Jpeg => {
-            let dimension = |v: usize| u16::try_from(v).map_err(|_| refused("geometry"));
-            let mut out = Vec::new();
-            let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality);
-            encoder.set_progressive(true);
-            encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::R_4_2_0);
-            encoder.set_optimized_huffman_tables(true);
-            encoder
-                .encode(
-                    &ycbcr_420(frame),
-                    dimension(frame.width)?,
-                    dimension(frame.height)?,
-                    jpeg_encoder::ColorType::Ycbcr,
-                )
-                .map_err(|e| failed(format!("jpeg: {e}")))?;
-            Ok(out)
-        }
+        Kind::Jpeg => encode_jpeg(frame, quality).map_err(|e| failed(format!("jpeg: {e}"))),
         Kind::Png => encode_png(frame).map_err(|e| failed(format!("png: {e}"))),
     }
 }
 
-/// RGB as YCbCr with the JPEG library's fixed-point conversion, and the chroma of every 2x2 block
-/// replaced by the block's average with the library's alternating rounding. The encoder takes one
-/// chroma sample per block, so it then stores what the library's own downsampling stores.
-fn ycbcr_420(frame: &Frame) -> Vec<u8> {
-    let (width, height) = (frame.width, frame.height);
-    let mut out = Vec::with_capacity(frame.pixels.len());
-    for p in frame.pixels.as_chunks::<3>().0 {
-        let (r, g, b) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
-        let y = (19595 * r + 38470 * g + 7471 * b + 32768) >> 16;
-        let cb = (-11059 * r - 21709 * g + 32768 * b + (128 << 16) + 32767) >> 16;
-        let cr = (32768 * r - 27439 * g - 5329 * b + (128 << 16) + 32767) >> 16;
-        out.extend([y, cb, cr].map(|v| u8::try_from(v.clamp(0, 255)).unwrap_or(0)));
-    }
-    for top in (0..height).step_by(2) {
-        let bottom = (top + 1).min(height - 1);
-        for left in (0..width).step_by(2) {
-            let right = (left + 1).min(width - 1);
-            let block = [
-                (top * width + left) * 3,
-                (top * width + right) * 3,
-                (bottom * width + left) * 3,
-                (bottom * width + right) * 3,
-            ];
-            let bias = if left % 4 == 0 { 1 } else { 2 };
-            for channel in 1..3 {
-                let sum: u16 = block.iter().map(|at| u16::from(out[at + channel])).sum();
-                let mean = u8::try_from((sum + bias) >> 2).unwrap_or(255);
-                block.iter().for_each(|at| out[at + channel] = mean);
-            }
-        }
-    }
-    out
+/// A JPEG as the JPEG library writes it for the adapter: the library's standard quantization tables
+/// scaled by the quality, its own colour conversion and 2x2 chroma averaging, and its standard
+/// progressive scan sequence with the Huffman tables that go with it. None of the encoder's own
+/// size-tuning is used. The library reports an error by unwinding, which the caller catches.
+fn encode_jpeg(frame: &Frame, quality: u8) -> io::Result<Vec<u8>> {
+    let mut compress = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
+    compress.set_fastest_defaults();
+    compress.set_size(frame.width, frame.height);
+    compress.set_quality(f32::from(quality));
+    compress.set_chroma_sampling_pixel_sizes((2, 2), (2, 2));
+    compress.set_progressive_mode();
+    let mut started = compress.start_compress(Vec::new())?;
+    started.write_scanlines(&frame.pixels)?;
+    started.finish()
 }
 
 /// Start column, start row, column step and row step of the seven interlace passes.

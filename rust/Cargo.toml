@@ -12,8 +12,8 @@ path = "src/main.rs"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
-
-jpeg-encoder = "0.6"
+# The libjpeg-family encoder, compiled into the binary. Only its libjpeg-compatible settings are used.
+mozjpeg = "0.10"
 flate2 = "1"
 crc32fast = "1"
 rayon = "1"

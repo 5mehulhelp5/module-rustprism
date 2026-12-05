@@ -73,11 +73,12 @@ pub fn failed(reason: impl Into<String>) -> Stop {
 }
 
 /// The JPEG quality the adapter would use: it passes none to the encoder when the value is empty,
-/// and the encoder then uses 75.
+/// and the encoder then uses 75. Below 24 the adapter's encoder cuts its quantization tables to one
+/// byte per entry, which is not done here, so those are refused.
 pub fn jpeg_quality(quality: Option<i64>) -> Result<u8, Stop> {
     match quality {
         None | Some(0) => Ok(75),
-        Some(q @ 1..=100) => u8::try_from(q).map_err(|_| refused("quality_out_of_range")),
+        Some(q @ 24..=100) => u8::try_from(q).map_err(|_| refused("quality_out_of_range")),
         Some(_) => Err(refused("quality_out_of_range")),
     }
 }
@@ -185,7 +186,9 @@ mod tests {
     fn quality_follows_the_adapter() {
         assert_eq!(jpeg_quality(None).ok(), Some(75));
         assert_eq!(jpeg_quality(Some(0)).ok(), Some(75));
-        assert_eq!(jpeg_quality(Some(1)).ok(), Some(1));
+        assert_eq!(jpeg_quality(Some(24)).ok(), Some(24));
+        assert!(jpeg_quality(Some(23)).is_err());
+        assert!(jpeg_quality(Some(1)).is_err());
         assert_eq!(jpeg_quality(Some(100)).ok(), Some(100));
         assert!(jpeg_quality(Some(101)).is_err());
         assert!(jpeg_quality(Some(-1)).is_err());
