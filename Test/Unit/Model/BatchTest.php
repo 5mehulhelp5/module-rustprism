@@ -11,6 +11,7 @@ use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
 use Storeframe\Rustprism\Model\SourceLimit;
+use Storeframe\Rustprism\Model\VarFile;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreFactory;
 use Storeframe\Rustprism\Test\Unit\Fixture\InterceptedAdapter;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
@@ -101,7 +102,7 @@ class BatchTest extends TestCase
             $binary,
             $this->core,
             $readiness,
-            new LastRun($this->sandbox->filesystem()),
+            new LastRun(new VarFile($this->sandbox->filesystem())),
             $logger,
             $sourceLimit ?? new SourceLimit('-1')
         );
@@ -147,7 +148,7 @@ class BatchTest extends TestCase
     {
         $this->assertSame([], $this->batch->flush());
         $this->assertSame(0, $this->sandbox->binaryRuns());
-        $this->assertNull((new LastRun($this->sandbox->filesystem()))->read());
+        $this->assertNull((new LastRun(new VarFile($this->sandbox->filesystem())))->read());
     }
 
     public function testTheProgramGetsEveryOriginalOnceWithItsSizesAndRules(): void
@@ -470,7 +471,7 @@ class BatchTest extends TestCase
 
         $this->batch->flush();
 
-        $counts = (new LastRun($this->sandbox->filesystem()))->read();
+        $counts = (new LastRun(new VarFile($this->sandbox->filesystem())))->read();
         $this->assertSame(
             ['asked' => 5, 'drawn' => 1, 'refused' => 1, 'failed' => 2, 'missing' => 1, 'by_core' => 4, 'errors' => 1],
             array_intersect_key($counts, array_flip(

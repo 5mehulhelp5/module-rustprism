@@ -3,17 +3,14 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Model;
 
-use Magento\Framework\App\Filesystem\DirectoryList;
-use Magento\Framework\Filesystem;
-
 /**
  * The counts of the last process that handed pictures to the program, kept in var/rustprism for
  * `bin/magento rustprism:status`. Keeping them must never get in the way of a picture: a file that
- * cannot be written or read is ignored.
+ * cannot be written or read is ignored (Model/VarFile).
  */
 class LastRun
 {
-    private const FILE = 'rustprism/last_run.json';
+    private const FILE = 'last_run.json';
 
     private const COUNTS = ['asked', 'drawn', 'refused', 'failed', 'missing', 'by_core', 'errors'];
 
@@ -23,9 +20,9 @@ class LastRun
     private array $totals = [];
 
     /**
-     * @param Filesystem $filesystem
+     * @param VarFile $varFile
      */
-    public function __construct(private readonly Filesystem $filesystem)
+    public function __construct(private readonly VarFile $varFile)
     {
     }
 
@@ -42,14 +39,7 @@ class LastRun
         }
         $seconds = (float) ($this->totals['seconds'] ?? 0) + (float) ($counts['seconds'] ?? 0);
         $this->totals['seconds'] = round($seconds, 4);
-        try {
-            $this->filesystem->getDirectoryWrite(DirectoryList::VAR_DIR)->writeFile(
-                self::FILE,
-                (string) json_encode(['time' => gmdate('c')] + $this->totals)
-            );
-        } catch (\Exception $e) {
-            return;
-        }
+        $this->varFile->write(self::FILE, ['time' => gmdate('c')] + $this->totals);
     }
 
     /**
@@ -59,15 +49,7 @@ class LastRun
      */
     public function read(): ?array
     {
-        try {
-            $directory = $this->filesystem->getDirectoryWrite(DirectoryList::VAR_DIR);
-            if (!$directory->isFile(self::FILE)) {
-                return null;
-            }
-            $read = json_decode((string) $directory->readFile(self::FILE), true);
-        } catch (\Exception $e) {
-            return null;
-        }
-        return is_array($read) && isset($read['time']) ? $read : null;
+        $read = $this->varFile->read(self::FILE);
+        return $read !== null && isset($read['time']) ? $read : null;
     }
 }

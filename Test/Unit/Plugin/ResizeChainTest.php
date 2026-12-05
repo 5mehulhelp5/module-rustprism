@@ -16,6 +16,7 @@ use Storeframe\Rustprism\Model\Image\RecordingImage;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
 use Storeframe\Rustprism\Model\SourceLimit;
+use Storeframe\Rustprism\Model\VarFile;
 use Storeframe\Rustprism\Plugin\FlushBatch;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreFactory;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreLikeResize;
@@ -87,7 +88,7 @@ class ResizeChainTest extends TestCase
             $binary,
             $this->core,
             $readiness,
-            new LastRun($filesystem),
+            new LastRun(new VarFile($filesystem)),
             new NullLogger(),
             new SourceLimit('-1')
         );
