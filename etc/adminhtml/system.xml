@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Config:etc/system_file.xsd">
+    <system>
+        <section id="system">
+            <group id="rustprism" translate="label" type="text" sortOrder="995"
+                   showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Rustprism</label>
+                <field id="resize_enabled" translate="label comment" type="select" sortOrder="10"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Resize product pictures with Rustprism</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/resize/enabled</config_path>
+                    <comment>
+                        Resized JPEG and PNG product pictures are drawn by a small program on all processor cores.
+                        Any problem, and every picture it does not handle, means normal resizing. Check with
+                        bin/magento rustprism:status.
+                    </comment>
+                </field>
+                <field id="resize_threads" translate="label comment" type="text" sortOrder="20"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Processor cores for resizing</label>
+                    <config_path>rustprism/resize/threads</config_path>
+                    <validate>validate-digits</validate>
+                    <comment>0 uses all cores.</comment>
+                    <depends>
+                        <field id="resize_enabled">1</field>
+                    </depends>
+                </field>
+            </group>
+        </section>
+    </system>
+</config>

@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\MediaStorage\Service\ImageResize">
+        <arguments>
+            <argument name="imageFactory" xsi:type="object">Storeframe\Rustprism\Model\Image\Factory</argument>
+        </arguments>
+        <plugin name="storeframeRustprismFlushBatch" type="Storeframe\Rustprism\Plugin\FlushBatch"/>
+    </type>
+    <type name="Magento\Framework\Console\CommandListInterface">
+        <arguments>
+            <argument name="commands" xsi:type="array">
+                <item name="storeframe_rustprism_status" xsi:type="object">Storeframe\Rustprism\Console\Command\Status</item>
+            </argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustprism\Console\Command\Status">
+        <arguments>
+            <argument name="readiness" xsi:type="object">Storeframe\Rustprism\Model\Readiness\Proxy</argument>
+            <argument name="binary" xsi:type="object">Storeframe\Rustprism\Model\Binary\Proxy</argument>
+            <argument name="lastRun" xsi:type="object">Storeframe\Rustprism\Model\LastRun\Proxy</argument>
+        </arguments>
+    </type>
+</config>

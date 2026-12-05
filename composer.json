@@ -1,0 +1,28 @@
+{
+    "name": "storeframe/module-rustprism",
+    "description": "Resized product pictures for Magento 2 / Mage-OS drawn by a small Rust program on all cores, with the framework's own image code as the fallback for every picture.",
+    "type": "magento2-module",
+    "license": "OSL-3.0",
+    "require": {
+        "php": "~8.1.0||~8.2.0||~8.3.0||~8.4.0||~8.5.0",
+        "magento/framework": "^103.0.7",
+        "magento/module-catalog": "^104.0.7",
+        "magento/module-config": "^101.2.7",
+        "magento/module-media-storage": "^100.4.6",
+        "magento/module-store": "^101.1.7"
+    },
+    "autoload": {
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "Storeframe\\Rustprism\\": ""
+        }
+    },
+    "archive": {
+        "exclude": [
+            "/rust",
+            "/Test/golden"
+        ]
+    }
+}
