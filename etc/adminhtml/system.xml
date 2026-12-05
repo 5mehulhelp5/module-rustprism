@@ -22,7 +22,7 @@
                     <label>Processor cores for resizing</label>
                     <config_path>rustprism/resize/threads</config_path>
                     <validate>validate-digits</validate>
-                    <comment>0 uses all cores.</comment>
+                    <comment>0 uses all cores on the command line and at most four for a web request.</comment>
                     <depends>
                         <field id="resize_enabled">1</field>
                     </depends>

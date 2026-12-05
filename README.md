@@ -9,8 +9,11 @@ already exist, every target path. Only the drawing moves: each original is decod
 sizes are drawn in parallel. Pictures are visually equal to the ones the GD adapter makes, not
 byte-identical.
 
-Requires Magento 2.4.8 to 2.4.9 or Mage-OS 3.5 to 3.6, PHP 8.1 to 8.5, a Linux host on x86_64 or aarch64
-with glibc 2.34 or newer, and the GD2 image adapter (Magento's default).
+Requires Magento 2.4.8 to 2.4.9 or Mage-OS 3.5 to 4.x (the framework package `magento/framework`
+103.0.8 or a later 103 release, which is what `composer.json` asks for), a PHP version that release
+supports (the module's own code runs on PHP 8.1 to 8.5), a Linux host on x86_64 or aarch64 with glibc
+2.34 or newer, and the GD2 image adapter (Magento's default). On releases whose GD2 adapter also reads
+WebP and AVIF, those originals are drawn by the framework like every type but JPEG and PNG.
 
 ## How it works
 
