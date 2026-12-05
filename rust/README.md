@@ -74,6 +74,15 @@ dev/release.sh <out-dir>                    # rustprism-x86_64, rustprism-aarch6
 GOLDEN_PHP_IMAGE=<image> ../Test/golden/run.sh   # comparison against the real adapter
 ```
 
+The comparison's limits are written down in `Test/golden/compare.php`. One of them is literal: every
+frame pixel outside the picture area equal after decoding. Three JPEG cases do not meet it, and the
+cause is known. Before encoding the two frames are equal outside the picture, and inside it some
+scaled pixels differ by one level (rounding). The JPEG encoder gives the same pixels as the adapter's
+for the same input, and it works in blocks of 8 and 16 pixels: where a block lies across the picture's
+edge, a one-level difference inside the picture changes that block's frame pixels too, by up to 4
+levels within 9 pixels in these cases. No encoder or decoder setting is involved; only scaling that
+rounds exactly as the adapter's does would remove it.
+
 The release binaries are linked against glibc and need **glibc 2.34 or newer** on the host. The JPEG
 library is compiled into the binary, and PNG data is packed by a Rust implementation of the zlib
 library's deflate, which gives the file sizes of the adapter's PNG encoder; no other library is needed at run time beyond libc, libm and

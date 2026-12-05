@@ -147,7 +147,9 @@ that check says why, for example `binary missing: …`). The exit code is 1 for 
 
 PHP unit tests are PHPUnit tests (PHPUnit 9.6 to 12) in the Magento layout. They need no binary, no GD
 and no database: the program is replaced by a stand-in script with the same interface, and originals
-are files with a header only. Run them from a Magento or Mage-OS project that has the module in
+are files with a header only. One test, `Test/Unit/Model/RealProgramTest.php`, joins the classes to a
+real build of the program when it finds one (`RUSTPRISM_TEST_BINARY`, the shipped `bin/` file, or the
+build the golden comparison leaves in `Test/golden/.work/bin`) and is skipped with a message otherwise. Run them from a Magento or Mage-OS project that has the module in
 `app/code/Storeframe/Rustprism` (or in `vendor/`), with Magento's unit test configuration:
 
 ```
