@@ -127,26 +127,42 @@ mod tests {
 
     #[test]
     fn a_plain_resize_passes() {
-        assert_eq!(reason(&format!(r#"{{{BASE},"width":240,"height":300,"quality":80}}"#)), None);
+        assert_eq!(
+            reason(&format!(
+                r#"{{{BASE},"width":240,"height":300,"quality":80}}"#
+            )),
+            None
+        );
     }
 
     #[test]
     fn a_missing_width_or_height_is_refused() {
-        for dims in [r#""width":null,"height":300"#, r#""width":240,"height":null"#, r#""width":null,"height":null"#] {
-            assert_eq!(reason(&format!(r#"{{{BASE},{dims},"quality":80}}"#)).as_deref(), Some("no_resize"));
+        for dims in [
+            r#""width":null,"height":300"#,
+            r#""width":240,"height":null"#,
+            r#""width":null,"height":null"#,
+        ] {
+            assert_eq!(
+                reason(&format!(r#"{{{BASE},{dims},"quality":80}}"#)).as_deref(),
+                Some("no_resize")
+            );
         }
     }
 
     #[test]
     fn a_dimension_below_one_is_refused() {
         for dims in [r#""width":0,"height":300"#, r#""width":240,"height":-1"#] {
-            assert_eq!(reason(&format!(r#"{{{BASE},{dims},"quality":80}}"#)).as_deref(), Some("invalid_dimensions"));
+            assert_eq!(
+                reason(&format!(r#"{{{BASE},{dims},"quality":80}}"#)).as_deref(),
+                Some("invalid_dimensions")
+            );
         }
     }
 
     #[test]
     fn a_watermark_is_refused() {
-        let json = format!(r#"{{{BASE},"width":240,"height":300,"quality":80,"watermark":"logo.png"}}"#);
+        let json =
+            format!(r#"{{{BASE},"width":240,"height":300,"quality":80,"watermark":"logo.png"}}"#);
         assert_eq!(reason(&json).as_deref(), Some("watermark"));
         let json = format!(r#"{{{BASE},"width":240,"height":300,"quality":80,"watermark":null}}"#);
         assert_eq!(reason(&json), None);
