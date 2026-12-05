@@ -14,7 +14,9 @@ path = "src/main.rs"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # The libjpeg-family encoder, compiled into the binary. Only its libjpeg-compatible settings are used.
 mozjpeg = "0.10"
-flate2 = "1"
+# The deflate implementation that packs as the zlib library does, which the adapter's PNG encoder uses:
+# the default implementation of this crate writes highly repetitive pictures about a fifth larger.
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 crc32fast = "1"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }

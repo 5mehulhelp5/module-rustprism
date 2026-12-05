@@ -1045,3 +1045,16 @@ fn originals_over_their_share_of_the_memory_budget_are_drawn_alone_and_results_k
     assert_eq!(run_with(&["--memory-budget", "0"], "0022", "{}").0, 2);
     assert_eq!(run_with(&["--memory-budget", "lots"], "0022", "{}").0, 2);
 }
+
+#[test]
+fn a_flat_png_is_packed_as_small_as_the_adapters_deflate_library_packs_it() {
+    let dir = Dir::new();
+    let (source, target) = (dir.path("flat.png"), dir.path("out.png"));
+    save_png(&source, 50, 50, [200, 30, 60]);
+    let enlarge = with(size(&target, 700, 700), "constrain_only", json!(false));
+    let got = results(&one(&source, enlarge));
+    assert_eq!(got[0]["status"], "ok", "{}", got[0]);
+    // The adapter's file for this picture is 3,348 bytes, 21 of them a chunk not written here.
+    let bytes = fs::metadata(&target).expect("target").len();
+    assert!(bytes <= 3_400, "{bytes} bytes");
+}

@@ -75,5 +75,6 @@ GOLDEN_PHP_IMAGE=<image> ../Test/golden/run.sh   # comparison against the real a
 ```
 
 The release binaries are linked against glibc and need **glibc 2.34 or newer** on the host. The JPEG
-library is compiled into the binary; no other library is needed at run time beyond libc, libm and
+library is compiled into the binary, and PNG data is packed by a Rust implementation of the zlib
+library's deflate, which gives the file sizes of the adapter's PNG encoder; no other library is needed at run time beyond libc, libm and
 libgcc_s. The dev image carries nasm for the JPEG library's x86 SIMD.
