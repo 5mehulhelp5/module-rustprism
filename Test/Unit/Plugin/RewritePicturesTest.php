@@ -23,7 +23,7 @@ class RewritePicturesTest extends TestCase
     private const PAGE = '<!DOCTYPE html><html><body><img src="/media/wysiwyg/a.jpg"></body></html>';
 
     /**
-     * @var list<array{string, bool}> what the rewriter was asked: the body and whether to queue
+     * @var list<string> the bodies the rewriter was asked to rewrite
      */
     private array $asked = [];
 
@@ -49,8 +49,8 @@ class RewritePicturesTest extends TestCase
     private function plugin(array $settings = []): RewritePictures
     {
         $rewriter = $this->createStub(ImgRewriter::class);
-        $rewriter->method('rewrite')->willReturnCallback(function (string $html, bool $queue): string {
-            $this->asked[] = [$html, $queue];
+        $rewriter->method('rewrite')->willReturnCallback(function (string $html): string {
+            $this->asked[] = $html;
             if ($this->failure !== null) {
                 throw $this->failure;
             }
@@ -183,7 +183,7 @@ class RewritePicturesTest extends TestCase
     {
         $plugin = $this->plugin();
         $layout = $this->createStub(Layout::class);
-        foreach ([new \RuntimeException('no table'), new \TypeError('wrong type'), new \Error('fatal')] as $failure) {
+        foreach ([new \RuntimeException('no disk'), new \TypeError('wrong type'), new \Error('fatal')] as $failure) {
             $this->failure = $failure;
             $response = $this->response();
 
@@ -192,38 +192,7 @@ class RewritePicturesTest extends TestCase
             $this->assertSame($layout, $returned);
             $this->assertSame(self::PAGE, $response->getContent());
         }
-        $this->assertSame(['warning: Rustprism: a page went out without its copies: no table'], $this->logged);
-    }
-
-    public function testPicturesAreQueuedOnlyFromPagesThePageCacheMayKeepForEverybody(): void
-    {
-        $layout = $this->createStub(Layout::class);
-        foreach ([
-            'public, max-age=86400, s-maxage=86400' => true,
-            'max-age=0, PUBLIC' => true,
-            'no-store, no-cache, must-revalidate, max-age=0' => false,
-            'private, max-age=60' => false,
-            'max-age=60, x-public-ish' => false,
-        ] as $cacheControl => $queue) {
-            $this->asked = [];
-            $this->plugin()->afterRenderResult($layout, $layout, $this->response(self::PAGE, ['Cache-Control' => $cacheControl]));
-
-            $this->assertSame([[self::PAGE, $queue]], $this->asked, $cacheControl);
-        }
-        $this->asked = [];
-        $this->plugin()->afterRenderResult($layout, $layout, $this->response());
-        $this->assertSame([[self::PAGE, false]], $this->asked, 'no Cache-Control at all');
-    }
-
-    public function testQueueingNeedsItsSettingAndTheMakingOfCopies(): void
-    {
-        $layout = $this->createStub(Layout::class);
-        foreach ([[Settings::XML_PATH_OUTPUT_QUEUE => '0'], [Settings::XML_PATH_ENABLED => '0']] as $settings) {
-            $this->asked = [];
-            $this->plugin($settings)->afterRenderResult($layout, $layout, $this->response(self::PAGE, ['Cache-Control' => 'public']));
-
-            $this->assertSame([[self::PAGE, false]], $this->asked);
-        }
+        $this->assertSame(['warning: Rustprism: a page went out without its copies: no disk'], $this->logged);
     }
 
     public function testThePluginSitsOnThePageResultOfTheStorefrontJustBeforeThePageCache(): void

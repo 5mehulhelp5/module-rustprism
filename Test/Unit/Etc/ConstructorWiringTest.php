@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  */
 class ConstructorWiringTest extends TestCase
 {
-    private const FOLDERS = ['Api', 'Console', 'Cron', 'Model', 'Observer', 'Plugin'];
+    private const FOLDERS = ['Console', 'Cron', 'Model', 'Plugin'];
 
     /** What the object manager hands out without a preference: itself. */
     private const ALWAYS_THERE = [ObjectManagerInterface::class => true];
@@ -111,7 +111,7 @@ class ConstructorWiringTest extends TestCase
         $preferences = $this->preferences($application) + self::ALWAYS_THERE;
         $arguments = $this->arguments();
         $classes = $this->classes();
-        $this->assertGreaterThan(30, count($classes));
+        $this->assertGreaterThan(15, count($classes));
         $unbuildable = [];
         $checked = 0;
 
@@ -135,7 +135,7 @@ class ConstructorWiringTest extends TestCase
             }
         }
 
-        $this->assertGreaterThan(50, $checked);
+        $this->assertGreaterThan(25, $checked);
         $this->assertSame([], $unbuildable, 'no preference and no argument in di.xml');
     }
 }

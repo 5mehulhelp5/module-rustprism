@@ -21,9 +21,9 @@ class TagScannerTest extends TestCase
      * @param list<string> $names
      * @return list<array<string, mixed>>
      */
-    private function scan(string $html, array $names = ['img']): array
+    private function scan(string $html, array $names = ['img'], array $containers = []): array
     {
-        return (new TagScanner())->scan($html, $names);
+        return (new TagScanner())->scan($html, $names, $containers);
     }
 
     /**
@@ -177,5 +177,51 @@ class TagScannerTest extends TestCase
 
         $this->assertCount(5000, $tags);
         $this->assertLessThan(2.0, microtime(true) - $start, strlen($html) . ' bytes');
+    }
+
+    public function testATagKnowsWhetherAContainerIsOpenAroundIt(): void
+    {
+        $html = '<img alt="before"><div class="g" data-gallery-role="gallery-placeholder"><img alt="direct">'
+            . '<div><div><img alt="nested"></div></div><br><p><img alt="deeper"></p></div><img alt="after">'
+            . '<SECTION DATA-GALLERY-ROLE><img alt="capitals"></SECTION><img alt="after capitals">'
+            . '<span data-role="gallery"><img alt="another attribute"></span>'
+            . '<input data-gallery-role="x"><img alt="behind a tag without content">'
+            . '<template><div data-gallery-role="t"></template><img alt="behind a template">'
+            . '<script>var s = "<div data-gallery-role=\'s\'>";</script><img alt="behind a script">'
+            . '<ul data-gallery-role="open"><li><img alt="in a container that never ends">';
+        $inside = [];
+        foreach ($this->scan($html, ['img'], ['data-gallery-role']) as $tag) {
+            $inside[$tag['attributes']['alt']] = $tag['inContainer'];
+        }
+
+        $this->assertSame([
+            'before' => false, 'direct' => true, 'nested' => true, 'deeper' => true, 'after' => false,
+            'capitals' => true, 'after capitals' => false, 'another attribute' => false,
+            'behind a tag without content' => false, 'behind a template' => false, 'behind a script' => false,
+            'in a container that never ends' => true,
+        ], $inside);
+    }
+
+    public function testWithoutContainerAttributesNoTagIsInsideOne(): void
+    {
+        $html = '<div data-gallery-role="x"><img alt="a"></div>';
+
+        $this->assertSame([false], array_column($this->scan($html), 'inContainer'));
+        $this->assertSame([false], array_column($this->scan($html, ['img'], ['data-other']), 'inContainer'));
+        $this->assertSame([true], array_column($this->scan($html, ['img'], ['data-other', 'data-gallery-role']), 'inContainer'));
+    }
+
+    public function testFollowingContainersChangesNothingElseAboutTheTags(): void
+    {
+        $html = (string) file_get_contents(dirname(__DIR__, 2) . '/Fixture/html/traps.html');
+        $strip = static fn (array $tags): array => array_map(static function (array $tag): array {
+            unset($tag['inContainer']);
+            return $tag;
+        }, $tags);
+
+        $this->assertSame(
+            $strip($this->scan($html, ['img', 'link'])),
+            $strip($this->scan($html . '<p data-gallery-role></p>', ['img', 'link'], ['data-gallery-role']))
+        );
     }
 }

@@ -10,7 +10,7 @@ use Magento\Framework\Filesystem;
  * The module's small JSON files in var/rustprism.
  *
  * A file is written under a temporary name and renamed into place, so a reader sees the old file or
- * the new one and never a part of one. Nothing here may get in the way of a picture: a file that
+ * the new one and never a part of one. Nothing here may get in the way of the work: a file that
  * cannot be written or read is ignored, whatever the reason.
  */
 class VarFile
@@ -63,6 +63,17 @@ class VarFile
             return null;
         }
         return is_array($read) ? $read : null;
+    }
+
+    /**
+     * Removes the file when it is there; failing to is ignored.
+     *
+     * @param string $name file name in var/rustprism
+     * @return void
+     */
+    public function delete(string $name): void
+    {
+        $this->remove(self::FOLDER . $name);
     }
 
     /**

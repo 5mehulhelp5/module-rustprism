@@ -9,7 +9,7 @@ use Magento\Framework\Component\ComponentRegistrar;
  * The rustprism binaries shipped inside this module: bin/rustprism-x86_64 and bin/rustprism-aarch64, builds
  * of the same source against glibc (2.34 or newer on the host), each with its own .sha256. The host's
  * architecture picks one. The module accepts exactly the version it ships with, and only when the chosen
- * file's sha256 equals its pin. Any problem is reported as text and the caller lets the framework draw.
+ * file's sha256 equals its pin. Any problem is reported as text and the caller does nothing.
  *
  * The pin shows a damaged file or a build that does not belong to this module release. It is no
  * protection against someone who can write the module's folder: that someone can write the pin too.
@@ -24,29 +24,10 @@ use Magento\Framework\Component\ComponentRegistrar;
 class Binary
 {
     /** `rustprism --version` output this module release accepts. */
-    public const ACCEPTED_VERSION = 'rustprism 0.1.0';
+    public const ACCEPTED_VERSION = 'rustprism 0.2.0';
 
     /** Seconds the program may take to print its version. */
     private const VERSION_LIMIT = 5.0;
-
-    /**
-     * Seconds a job list may take on the command line (the resize command, a queue consumer): a base
-     * and a part per size. Generous, because nobody waits and a stopped run is drawn again in PHP.
-     */
-    private const COMMAND_LIMIT = 60.0;
-    private const COMMAND_LIMIT_PER_SIZE = 5.0;
-
-    /**
-     * Seconds a job list may take while a web request waits for a missing picture: a base, a part per
-     * size, and a ceiling that holds whatever the number of sizes. The program draws the sizes of one
-     * original in well under a second, so five seconds and half a second per size leave a wide margin
-     * on a busy host, and twenty seconds is the longest a hung program can hold a PHP worker before
-     * PHP draws the pictures itself. PHP's own max_execution_time does not count the time spent
-     * waiting for a program, so this limit is the only one.
-     */
-    private const REQUEST_LIMIT = 5.0;
-    private const REQUEST_LIMIT_PER_SIZE = 0.5;
-    private const REQUEST_LIMIT_MOST = 20.0;
 
     /**
      * Seconds a list of copies may take when the caller names no limit: a base and a part per copy.
@@ -77,14 +58,12 @@ class Binary
      * @param ComponentRegistrar $componentRegistrar
      * @param BinaryCheck $binaryCheck
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
-     * @param float|null $drawTimeout seconds a job list may take instead of drawLimit(); for tests
      * @param list<string>|null $niceFiles where `nice` is looked for instead of the usual places; for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
         private readonly BinaryCheck $binaryCheck,
         ?string $machine = null,
-        private readonly ?float $drawTimeout = null,
         private readonly ?array $niceFiles = null
     ) {
         $this->machine = $machine ?? php_uname('m');
@@ -271,71 +250,6 @@ class Binary
     }
 
     /**
-     * Seconds a job list of that many sizes may take.
-     *
-     * @param int $sizes
-     * @param bool $request whether a web request waits for the pictures
-     * @return float
-     */
-    public function drawLimit(int $sizes, bool $request): float
-    {
-        if ($request) {
-            return min(self::REQUEST_LIMIT_MOST, self::REQUEST_LIMIT + self::REQUEST_LIMIT_PER_SIZE * $sizes);
-        }
-        return self::COMMAND_LIMIT + self::COMMAND_LIMIT_PER_SIZE * $sizes;
-    }
-
-    /**
-     * Hands a job list to the binary on its standard input (no shell) and returns what it answered.
-     *
-     * $jobs is the program's job list: one entry per original with `source` and its `sizes`.
-     * $threads 0 lets the program use every core. $maxSourcePixels lowers the program's cap on the
-     * pixels of an original (Model/SourceLimit); null leaves the program's own. $request says a web
-     * request waits, which shortens the time limit (drawLimit()). The binary is looked at again first
-     * (problem()); a file with a problem is not run and the answer says why. A program that is
-     * stopped at its limit or ends in any way but exit 0 may have left temporary files of unfinished
-     * pictures; those of this run are removed.
-     *
-     * @param array $jobs
-     * @param int $threads
-     * @param int|null $maxSourcePixels
-     * @param bool $request
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
-     */
-    public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null, bool $request = false): array
-    {
-        $problem = $this->problem();
-        if ($problem !== null) {
-            return ['exit' => -1, 'stdout' => '', 'stderr' => $problem, 'seconds' => 0.0];
-        }
-        $sizes = 0;
-        foreach ($jobs as $job) {
-            $sizes += count($job['sizes'] ?? []);
-        }
-        $input = json_encode(['jobs' => $jobs], JSON_UNESCAPED_SLASHES);
-        if (!is_string($input)) {
-            return ['exit' => -1, 'stdout' => '', 'stderr' => 'the job list cannot be written as JSON: '
-                . json_last_error_msg(), 'seconds' => 0.0];
-        }
-        $args = $threads > 0 ? ['--threads', (string) $threads] : [];
-        if ($maxSourcePixels !== null) {
-            array_push($args, '--max-source-pixels', (string) max(0, $maxSourcePixels));
-        }
-        $answer = $this->run($args, $this->drawTimeout ?? $this->drawLimit($sizes, $request), $input);
-        if ($answer['exit'] !== 0 && ($answer['pid'] ?? 0) > 0) {
-            $targets = [];
-            foreach ($jobs as $job) {
-                foreach ($job['sizes'] ?? [] as $size) {
-                    $targets[] = (string) ($size['target'] ?? '');
-                }
-            }
-            $this->removeLeftovers($targets, (int) $answer['pid']);
-        }
-        unset($answer['pid']);
-        return $answer;
-    }
-
-    /**
      * Seconds a list of that many copies may take when the caller names no limit.
      *
      * @param int $copies
@@ -355,8 +269,9 @@ class Binary
      * `nice` at the lowest priority when that is installed, and as usual when it is not: `nice`
      * replaces itself with the program, so the process that is watched and stopped is the program.
      * `started` says whether the program was started at all: when it is false, nothing was tried and
-     * `stderr` holds why. As in draw(), the binary is looked at again first, and the temporary files of
-     * a run that was stopped or ended badly are removed.
+     * `stderr` holds why. The binary is looked at again first (problem()); a file with a problem is
+     * not run. A program that is stopped at its limit or ends in any way but exit 0 may have left
+     * temporary files of unfinished copies; those of this run are removed.
      *
      * @param array $jobs
      * @param int $threads
@@ -410,7 +325,7 @@ class Binary
     /**
      * Removes the temporary files a run of the program left in the target folders.
      *
-     * The program writes a picture as `.<target name>.<its process id>-<number>.tmp` next to the target
+     * The program writes a copy as `.<target name>.<its process id>-<number>.tmp` next to the target
      * and renames it when it is complete. Only names of exactly that form, for a target of this job
      * list and with the process id of this run, are removed; nothing else in the folders is touched.
      *

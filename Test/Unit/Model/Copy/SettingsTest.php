@@ -8,107 +8,74 @@ use Magento\Store\Model\ScopeInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Config\Source\Formats;
 use Storeframe\Rustprism\Model\Copy\Settings;
+use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
 /**
- * How the settings of the copies are read.
+ * The three settings and the values that are fixed.
  */
 class SettingsTest extends TestCase
 {
-    /**
-     * @param array<string, mixed> $values by path
-     * @param array<int, array{string, string}> $asked filled with every path and scope that was read
-     * @return Settings
-     */
-    private function settings(array $values, array &$asked = []): Settings
+    public function testTheFormatsComeInTheOrderAPageOffersThem(): void
     {
-        $config = $this->createStub(ScopeConfigInterface::class);
-        $read = static function (string $path, string $scope = 'default') use ($values, &$asked) {
-            $asked[] = [$path, $scope];
-            return $values[$path] ?? null;
-        };
-        $config->method('getValue')->willReturnCallback($read);
-        $config->method('isSetFlag')->willReturnCallback(
-            static fn (string $path, string $scope = 'default'): bool => (bool) $read($path, $scope)
-        );
-        return new Settings($config);
+        foreach ([
+            'webp' => ['webp'],
+            'avif' => ['avif'],
+            'avif,webp' => ['avif', 'webp'],
+            'webp,avif' => ['avif', 'webp'],
+            ' WebP , AVIF ' => ['avif', 'webp'],
+            'webp,jxl,webp' => ['webp'],
+            '' => [],
+            'jpeg' => [],
+        ] as $value => $formats) {
+            $this->assertSame($formats, Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(), (string) $value);
+        }
     }
 
-    public function testNothingIsOnWithoutValues(): void
-    {
-        $settings = $this->settings([]);
-
-        $this->assertFalse($settings->enabled());
-        $this->assertFalse($settings->outputEnabled());
-        $this->assertFalse($settings->queueFromPages());
-        $this->assertSame([], $settings->formats());
-        $this->assertSame([], $settings->roots());
-        $this->assertSame(0, $settings->rowCap());
-        $this->assertSame(0, $settings->threads());
-    }
-
-    public function testFormatsComeInTheOrderAPageOffersThemAndUnknownOnesAreDropped(): void
-    {
-        $this->assertSame(['webp'], $this->settings([Settings::XML_PATH_FORMATS => 'webp'])->formats());
-        $this->assertSame(
-            ['avif', 'webp'],
-            $this->settings([Settings::XML_PATH_FORMATS => 'WebP, jxl,avif'])->formats()
-        );
-    }
-
-    public function testAQualityOutsideOneToHundredIsTheMeasuredDefault(): void
-    {
-        $settings = $this->settings([
-            Settings::XML_PATH_QUALITY . 'webp' => '72',
-            Settings::XML_PATH_QUALITY . 'avif' => '0',
-        ]);
-
-        $this->assertSame(72, $settings->quality('webp'));
-        $this->assertSame(65, $settings->quality('avif'));
-        $this->assertSame(80, $this->settings([Settings::XML_PATH_QUALITY . 'webp' => 'high'])->quality('webp'));
-        $this->assertSame(80, $this->settings([Settings::XML_PATH_QUALITY . 'webp' => '101'])->quality('webp'));
-    }
-
-    public function testRootsAreSplitOnCommasAndLinesAndLoseTheirSlashes(): void
-    {
-        $settings = $this->settings([Settings::XML_PATH_ROOTS => "catalog/product,/catalog/category/\n wysiwyg\ncatalog/product"]);
-
-        $this->assertSame(['catalog/product', 'catalog/category', 'wysiwyg'], $settings->roots());
-    }
-
-    public function testNumbersAreNeverNegative(): void
-    {
-        $settings = $this->settings([Settings::XML_PATH_ROW_CAP => '-5', Settings::XML_PATH_THREADS => '-1']);
-
-        $this->assertSame(0, $settings->rowCap());
-        $this->assertSame(0, $settings->threads());
-        $this->assertSame(3, $this->settings([Settings::XML_PATH_THREADS => '3'])->threads());
-    }
-
-    public function testMakingCopiesIsReadShopWideAndPageOutputForTheStore(): void
-    {
-        $asked = [];
-        $settings = $this->settings([
-            Settings::XML_PATH_ENABLED => '1',
-            Settings::XML_PATH_OUTPUT_ENABLED => '1',
-            Settings::XML_PATH_OUTPUT_QUEUE => '1',
-        ], $asked);
-
-        $this->assertTrue($settings->enabled());
-        $this->assertTrue($settings->outputEnabled());
-        $this->assertTrue($settings->queueFromPages());
-        $this->assertSame([
-            [Settings::XML_PATH_ENABLED, 'default'],
-            [Settings::XML_PATH_OUTPUT_ENABLED, ScopeInterface::SCOPE_STORE],
-            [Settings::XML_PATH_OUTPUT_QUEUE, ScopeInterface::SCOPE_STORE],
-        ], $asked);
-    }
-
-    public function testTheSettingOffersEveryFormatTheProgramWrites(): void
+    public function testEveryChoiceOfTheAdminFieldIsUnderstood(): void
     {
         $values = array_column((new Formats())->toOptionArray(), 'value');
 
-        $this->assertSame(Settings::FORMATS, $values);
-        $this->assertSame(Settings::FORMATS, array_keys(Settings::MIME));
+        $this->assertSame(['webp', 'avif', 'avif,webp'], $values);
+        foreach ($values as $value) {
+            $this->assertNotSame([], Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(), $value);
+        }
+    }
+
+    public function testTheSwitchesAreReadAsFlags(): void
+    {
+        $on = Shop::settings();
+        $off = Shop::settings([Settings::XML_PATH_ENABLED => '0', Settings::XML_PATH_OUTPUT_ENABLED => '0']);
+
+        $this->assertTrue($on->enabled());
+        $this->assertTrue($on->outputEnabled());
+        $this->assertFalse($off->enabled());
+        $this->assertFalse($off->outputEnabled());
+    }
+
+    public function testPageOutputIsReadForTheStoreAndMakingCopiesForTheShop(): void
+    {
+        $config = $this->createMock(ScopeConfigInterface::class);
+        $config->expects($this->exactly(2))->method('isSetFlag')->willReturnCallback(
+            function (string $path, string $scope = ScopeConfigInterface::SCOPE_TYPE_DEFAULT): bool {
+                $this->assertSame(
+                    $path === Settings::XML_PATH_OUTPUT_ENABLED ? ScopeInterface::SCOPE_STORE : ScopeConfigInterface::SCOPE_TYPE_DEFAULT,
+                    $scope,
+                    $path
+                );
+                return true;
+            }
+        );
+        $settings = new Settings($config);
+
+        $settings->enabled();
+        $settings->outputEnabled();
+    }
+
+    public function testEveryFormatHasItsQualityAndItsMediaType(): void
+    {
+        $this->assertSame(['avif' => 65, 'webp' => 80], Settings::QUALITY);
         $this->assertSame(Settings::FORMATS, array_keys(Settings::QUALITY));
+        $this->assertSame(Settings::FORMATS, array_keys(Settings::MIME));
+        $this->assertLessThan(300.0, Settings::BUDGET, 'a run ends before the next one of the five-minute schedule starts');
     }
 }

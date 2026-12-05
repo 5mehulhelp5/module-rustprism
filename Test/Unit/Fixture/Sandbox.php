@@ -18,16 +18,10 @@ use Storeframe\Rustprism\Model\BinaryCheck;
 use Storeframe\Rustprism\Model\VarFile;
 
 /**
- * A temporary folder with a module folder (stand-in binary), originals and a picture cache.
+ * A temporary folder with a module folder (stand-in binary), a media folder and a var folder.
  */
 class Sandbox
 {
-    /** The smallest files `getimagesize()` reads a type and a size from; none of them can be decoded. */
-    private const PNG_HEAD = "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
-        . "\x00\x00\x02\x80\x00\x00\x01\xe0\x08\x02\x00\x00\x00";
-    private const JPEG_HEAD = "\xff\xd8\xff\xc0\x00\x11\x08\x01\xe0\x02\x80\x03\x01\x22\x00\x02\x11\x01\x03\x11\x01";
-    private const GIF_HEAD = "GIF89a\x80\x02\xe0\x01\x00\x00\x00";
-
     /**
      * @var string
      */
@@ -38,6 +32,7 @@ class Sandbox
         $this->root = sys_get_temp_dir() . '/rustprism-test-' . bin2hex(random_bytes(6));
         mkdir($this->root . '/module/bin', 0777, true);
         mkdir($this->root . '/media/catalog/product', 0777, true);
+        mkdir($this->root . '/var', 0777, true);
     }
 
     /**
@@ -55,37 +50,6 @@ class Sandbox
             $item->isDir() && !$item->isLink() ? rmdir($item->getPathname()) : unlink($item->getPathname());
         }
         rmdir($this->root);
-    }
-
-    /**
-     * Writes an original that has a readable header and no picture data.
-     *
-     * @param string $name file name under the originals folder
-     * @param string $type 'jpeg', 'png', 'gif' or 'text'
-     * @return string absolute path
-     */
-    public function original(string $name, string $type = 'jpeg'): string
-    {
-        $path = $this->root . '/media/catalog/product/' . $name;
-        file_put_contents($path, match ($type) {
-            'jpeg' => self::JPEG_HEAD,
-            'png' => self::PNG_HEAD,
-            'gif' => self::GIF_HEAD,
-            default => 'not a picture',
-        });
-        return $path;
-    }
-
-    /**
-     * A target path in the picture cache; its folder does not exist yet.
-     *
-     * @param string $folder
-     * @param string $name
-     * @return string
-     */
-    public function target(string $folder, string $name): string
-    {
-        return $this->root . '/media/catalog/product/cache/' . $folder . '/' . $name;
     }
 
     /**
@@ -124,9 +88,6 @@ class Sandbox
      */
     public function mediaFilesystem(): Filesystem
     {
-        if (!is_dir($this->root . '/var')) {
-            mkdir($this->root . '/var', 0777, true);
-        }
         $driver = new File();
         $directories = [];
         $readOnly = [];
@@ -197,24 +158,20 @@ class Sandbox
     /**
      * Installs the stand-in binary with a matching pin and returns the locator for it.
      *
-     * The stand-in is a script with the program's interface: `--version`, and a job list on standard
-     * input answered with one result per size. The target's file name decides the result: `refuse*` is
-     * refused, `fail*` fails, `vanish*` is reported drawn without a file, anything else is written with
-     * mode 0600. It keeps its last arguments and input next to itself, and counts its starts. A file `mode` next to it changes
-     * the whole answer: `hang` (temporary files, then no answer), `crash` (temporary files, then killed by a signal),
-     * `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
-     * numbers), `noresults` (results that are no list), `list` (an answer that is a plain list).
-     *
-     * Started with `convert` it answers one result per job, decided by the name of the original:
+     * The stand-in is a script with the program's interface: `--version`, and `convert` with a job list
+     * on standard input, answered with one result per job. The name of the original decides the result:
      * `notsmaller*` is not smaller, `refuse-<reason>.*` is refused with that reason, `fail*` fails,
-     * `vanish*` is reported written without a file, anything else is written through a temporary name.
-     * It also keeps the priority it ran with.
+     * `vanish*` is reported written without a file, `poison*` kills the program, anything else is
+     * written through a temporary name. It keeps its last arguments and input and the priority it ran
+     * with next to itself, and counts its starts. A file `mode` next to it changes the whole answer:
+     * `hang` (temporary files, then no answer), `crash` (temporary files, then killed by a signal),
+     * `exit2`, `garbage`, `short` (one result too few), `scalars` (results that are numbers),
+     * `noresults` (results that are no list), `list` (an answer that is a plain list).
      *
      * @param string $version what `--version` prints
-     * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
      * @return Binary
      */
-    public function binary(string $version = Binary::ACCEPTED_VERSION, ?float $drawTimeout = null): Binary
+    public function binary(string $version = Binary::ACCEPTED_VERSION): Binary
     {
         $file = $this->root . '/module/bin/rustprism-x86_64';
         $script = <<<'PHP'
@@ -230,17 +187,18 @@ class Sandbox
             file_put_contents(__DIR__ . '/last-input.json', $input);
             file_put_contents(__DIR__ . '/runs', 'x', FILE_APPEND);
             $mode = is_file(__DIR__ . '/mode') ? trim(file_get_contents(__DIR__ . '/mode')) : '';
-            $convert = ($argv[1] ?? '') === 'convert';
+            if (($argv[1] ?? '') !== 'convert') {
+                fwrite(STDERR, "usage\n");
+                exit(2);
+            }
             $stat = (string) @file_get_contents('/proc/self/stat');
             file_put_contents(__DIR__ . '/last-nice', explode(' ', substr($stat, (int) strrpos($stat, ')') + 2))[16] ?? '');
             if ($mode === 'hang' || $mode === 'crash') {
                 // as the program does mid-write: a temporary file per target, named with its own pid
-                foreach (json_decode($input, true)['jobs'] as $j => $job) {
-                    foreach ($convert ? [$j => $job] : $job['sizes'] as $n => $size) {
-                        $temp = dirname($size['target']) . '/.' . basename($size['target']) . '.' . getmypid()
-                            . '-' . $n . '.tmp';
-                        file_put_contents($temp, 'half a picture');
-                    }
+                foreach (json_decode($input, true)['jobs'] as $n => $job) {
+                    $temp = dirname($job['target']) . '/.' . basename($job['target']) . '.' . getmypid()
+                        . '-' . $n . '.tmp';
+                    file_put_contents($temp, 'half a picture');
                 }
                 if ($mode === 'crash') {
                     posix_kill(getmypid(), 11);
@@ -256,8 +214,11 @@ class Sandbox
                 exit(0);
             }
             $results = [];
-            foreach ($convert ? json_decode($input, true)['jobs'] : [] as $n => $job) {
+            foreach (json_decode($input, true)['jobs'] as $n => $job) {
                 $name = basename($job['source']);
+                if (str_starts_with($name, 'poison')) {
+                    posix_kill(getmypid(), 11);
+                }
                 $in = (int) @filesize($job['source']);
                 $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'ok',
                     'bytes_in' => $in, 'bytes_out' => 4, 'width' => 48, 'height' => 32];
@@ -276,21 +237,6 @@ class Sandbox
                 }
                 $results[] = $result;
             }
-            foreach ($convert ? [] : json_decode($input, true)['jobs'] as $job) {
-                foreach ($job['sizes'] as $size) {
-                    $result = ['source' => $job['source'], 'target' => $size['target'], 'status' => 'ok'];
-                    $name = basename($size['target']);
-                    if (str_starts_with($name, 'refuse')) {
-                        $result = ['status' => 'refused', 'reason' => 'palette'] + $result;
-                    } elseif (str_starts_with($name, 'fail')) {
-                        $result = ['status' => 'failed', 'reason' => 'decode'] + $result;
-                    } elseif (!str_starts_with($name, 'vanish')) {
-                        file_put_contents($size['target'], 'drawn by the program');
-                        chmod($size['target'], 0600);
-                    }
-                    $results[] = $result;
-                }
-            }
             if ($mode === 'short') {
                 array_pop($results);
             }
@@ -298,19 +244,19 @@ class Sandbox
                 $results = array_fill(0, count($results), 7);
             }
             if ($mode === 'noresults') {
-                echo json_encode(['version' => '0.1.0', 'results' => 'none']), "\n";
+                echo json_encode(['version' => '0.2.0', 'results' => 'none']), "\n";
                 exit(0);
             }
             if ($mode === 'list') {
                 echo json_encode([1, 2, 3]), "\n";
                 exit(0);
             }
-            echo json_encode(['version' => $mode === 'otherversion' ? '9.9.9' : '0.1.0', 'results' => $results]), "\n";
+            echo json_encode(['version' => '0.2.0', 'results' => $results]), "\n";
             PHP;
         file_put_contents($file, str_replace('%VERSION%', $version, $script));
         chmod($file, 0755);
         file_put_contents($file . '.sha256', hash_file('sha256', $file) . "  rustprism-x86_64\n");
-        return $this->binaryWithoutFile($drawTimeout);
+        return $this->binaryWithoutFile();
     }
 
     /**
@@ -331,11 +277,10 @@ class Sandbox
     /**
      * The locator over the module folder as it is (no binary unless one was installed).
      *
-     * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
      * @param list<string>|null $niceFiles where the low-priority starter is looked for, instead of the usual places
      * @return Binary
      */
-    public function binaryWithoutFile(?float $drawTimeout = null, ?array $niceFiles = null): Binary
+    public function binaryWithoutFile(?array $niceFiles = null): Binary
     {
         $registrar = new class ($this->root . '/module') extends ComponentRegistrar {
             /**
@@ -357,7 +302,6 @@ class Sandbox
             $registrar,
             new BinaryCheck(new VarFile($this->filesystem())),
             'x86_64',
-            $drawTimeout,
             $niceFiles
         );
     }

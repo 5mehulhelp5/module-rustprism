@@ -37,7 +37,7 @@ class BinaryConvertTest extends TestCase
         $jobs = [];
         foreach ($names as $name) {
             $jobs[] = [
-                'source' => $this->sandbox->original($name),
+                'source' => $this->sandbox->media('catalog/product/' . $name),
                 'target' => $this->sandbox->root . '/media/rustprism/' . $name . '.webp',
                 'format' => 'webp',
                 'quality' => 80,
@@ -116,7 +116,7 @@ class BinaryConvertTest extends TestCase
     public function testWithoutNiceOnTheMachineTheProgramRunsAsUsual(): void
     {
         $this->sandbox->binary();
-        $binary = $this->sandbox->binaryWithoutFile(null, [$this->sandbox->root . '/no-nice', $this->sandbox->root]);
+        $binary = $this->sandbox->binaryWithoutFile([$this->sandbox->root . '/no-nice', $this->sandbox->root]);
 
         $answer = $binary->convert($this->jobs('a.jpg'), 0, null, true);
 

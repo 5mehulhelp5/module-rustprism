@@ -84,8 +84,8 @@ class BinaryTest extends TestCase
 
         $this->assertNull($binary->problem());
         $this->assertNull($binary->problem());
-        $binary->draw([]);
-        $binary->draw([]);
+        $binary->convert([]);
+        $binary->convert([]);
 
         $this->assertSame(1, $this->sandbox->versionRuns());
         $this->assertSame(2, $this->sandbox->binaryRuns());
@@ -97,7 +97,7 @@ class BinaryTest extends TestCase
         $this->assertNull($binary->problem());
         file_put_contents($binary->path(), "\n# changed\n", FILE_APPEND);
 
-        $answer = $binary->draw([['source' => '/a.jpg', 'sizes' => []]]);
+        $answer = $binary->convert([['source' => '/a.jpg', 'target' => '/a.jpg.webp', 'format' => 'webp']]);
 
         $this->assertSame(-1, $answer['exit']);
         $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $answer['stderr']);
@@ -110,11 +110,11 @@ class BinaryTest extends TestCase
         $binary = $this->sandbox->binary();
         $this->assertNull($binary->problem());
         $content = (string) file_get_contents($binary->path());
-        file_put_contents($binary->path(), str_replace('drawn by the program', 'drawn by another one', $content));
+        file_put_contents($binary->path(), str_replace('half a picture', 'half another one', $content));
         touch($binary->path(), time() + 5);
 
         $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $binary->problem());
-        $this->assertSame(-1, $binary->draw([])['exit']);
+        $this->assertSame(-1, $binary->convert([])['exit']);
         $this->assertSame(0, $this->sandbox->binaryRuns());
     }
 
@@ -126,7 +126,7 @@ class BinaryTest extends TestCase
 
         $this->assertNull($binary->problem());
         $this->assertSame(2, $this->sandbox->versionRuns(), 'the new file was asked for its version');
-        $this->assertSame(0, $binary->draw([])['exit']);
+        $this->assertSame(0, $binary->convert([])['exit']);
     }
 
     public function testAFileThatWentMissingAfterTheCheckIsReported(): void
@@ -136,7 +136,7 @@ class BinaryTest extends TestCase
         unlink($binary->path());
 
         $this->assertStringStartsWith('binary missing: ', (string) $binary->problem());
-        $this->assertSame(-1, $binary->draw([])['exit']);
+        $this->assertSame(-1, $binary->convert([])['exit']);
     }
 
     public function testAnotherProcessTrustsThePassedCheckOnlyWhileTheFileStaysAsItIs(): void
@@ -147,7 +147,7 @@ class BinaryTest extends TestCase
         $next = $this->sandbox->binaryWithoutFile();
         $this->assertNull($next->problem());
         $this->assertSame(1, $this->sandbox->versionRuns(), 'a later process does not start the program to check it');
-        $this->assertSame(0, $next->draw([])['exit']);
+        $this->assertSame(0, $next->convert([])['exit']);
 
         $this->replace($next, "\n# another build\n");
         $later = $this->sandbox->binaryWithoutFile();
@@ -230,30 +230,6 @@ class BinaryTest extends TestCase
         $this->assertSame('/module/bin/rustprism-x86_64', (new Binary($registrar, $check, 'AMD64'))->path());
     }
 
-    public function testTheJobListGoesToStandardInputAndTheAnswerComesBack(): void
-    {
-        $binary = $this->sandbox->binary();
-        $target = $this->sandbox->root . '/a.jpg';
-        $jobs = [['source' => '/media/ä/a.jpg', 'sizes' => [['target' => $target, 'width' => 240, 'height' => 300]]]];
-
-        $answer = $binary->draw($jobs);
-
-        $this->assertSame(0, $answer['exit']);
-        $this->assertSame(['jobs' => $jobs], $this->sandbox->lastInput());
-        $this->assertSame([], $this->sandbox->lastArgs());
-        $this->assertSame('ok', json_decode($answer['stdout'], true)['results'][0]['status']);
-        $this->assertFileExists($target);
-    }
-
-    public function testAThreadCountIsPassedOnlyWhenSet(): void
-    {
-        $binary = $this->sandbox->binary();
-
-        $binary->draw([], 3);
-
-        $this->assertSame(['--threads', '3'], $this->sandbox->lastArgs());
-    }
-
     /**
      * Runs a script in a PHP that has proc_open disabled and returns what it printed as JSON.
      *
@@ -284,7 +260,7 @@ class BinaryTest extends TestCase
         $said = $this->withoutProcOpen(
             '$binary = $sandbox->binary();'
             . '$say = [function_exists("proc_open"), $binary->problem(), $binary->version(),'
-            . ' $binary->draw([["source" => "/a.jpg", "sizes" => []]])];'
+            . ' $binary->convert([["source" => "/a.jpg", "target" => "/a.jpg.webp", "format" => "webp"]])];'
         );
 
         $this->assertFalse($said[0], 'the script really ran without proc_open');
@@ -292,20 +268,7 @@ class BinaryTest extends TestCase
         $this->assertNull($said[2]);
         $this->assertSame(-1, $said[3]['exit']);
         $this->assertSame('PHP cannot start a program: proc_open is disabled', $said[3]['stderr']);
-    }
-
-    public function testAPixelCapIsPassedOnlyWhenGiven(): void
-    {
-        $binary = $this->sandbox->binary();
-
-        $binary->draw([], 0, 1234567);
-        $this->assertSame(['--max-source-pixels', '1234567'], $this->sandbox->lastArgs());
-
-        $binary->draw([], 2, 0);
-        $this->assertSame(['--threads', '2', '--max-source-pixels', '0'], $this->sandbox->lastArgs());
-
-        $binary->draw([], 0, null);
-        $this->assertSame([], $this->sandbox->lastArgs());
+        $this->assertFalse($said[3]['started']);
     }
 
     public function testAnErrorExitIsReturnedWithItsMessage(): void
@@ -313,94 +276,23 @@ class BinaryTest extends TestCase
         $binary = $this->sandbox->binary();
         $this->sandbox->binaryMode('exit2');
 
-        $answer = $binary->draw([]);
+        $answer = $binary->convert([]);
 
         $this->assertSame(2, $answer['exit']);
         $this->assertStringContainsString('job list unreadable', $answer['stderr']);
     }
 
-    /**
-     * A job list of two targets in one folder, with files of other owners next to them.
-     *
-     * @return array{0:array, 1:string, 2:string[]} the jobs, the folder and the files that must stay
-     */
-    private function twoTargetsAmongOtherFiles(): array
-    {
-        $folder = $this->sandbox->root . '/media/catalog/product/cache/x';
-        mkdir($folder, 0777, true);
-        $stay = [
-            $folder . '/.a.jpg.424242-0.tmp',
-            $folder . '/.a.jpg.' . getmypid() . '-0.tmp',
-            $folder . '/.other.jpg.999999-0.tmp',
-            $folder . '/a.jpg.tmp',
-            $folder . '/kept.jpg',
-        ];
-        foreach ($stay as $file) {
-            file_put_contents($file, 'not of this run');
-        }
-        $jobs = [['source' => '/a.jpg', 'sizes' => [['target' => $folder . '/a.jpg'], ['target' => $folder . '/b[1].jpg']]]];
-        return [$jobs, $folder, $stay];
-    }
-
-    public function testAProgramThatHangsIsStoppedAtItsLimitAndItsTemporaryFilesAreRemoved(): void
-    {
-        $binary = $this->sandbox->binary(drawTimeout: 1.5);
-        $this->sandbox->binaryMode('hang');
-        [$jobs, $folder, $stay] = $this->twoTargetsAmongOtherFiles();
-
-        $start = microtime(true);
-        $answer = $binary->draw($jobs);
-        $seconds = microtime(true) - $start;
-
-        $this->assertSame(-1, $answer['exit']);
-        $this->assertStringContainsString('stopped after 1.5 s', $answer['stderr']);
-        $this->assertGreaterThan(1.4, $seconds);
-        $this->assertLessThan(4.0, $seconds, 'the caller is not held past the limit');
-        $left = array_values(array_diff(scandir($folder), ['.', '..']));
-        sort($left);
-        $want = array_map('basename', $stay);
-        sort($want);
-        $this->assertSame($want, $left, 'only this run\'s temporary files are removed');
-        $this->assertSame(1, $this->sandbox->binaryRuns(), 'the stand-in really started and wrote');
-    }
-
-    public function testAProgramThatCrashesLeavesNoTemporaryFiles(): void
-    {
-        $binary = $this->sandbox->binary();
-        $this->sandbox->binaryMode('crash');
-        [$jobs, $folder, $stay] = $this->twoTargetsAmongOtherFiles();
-
-        $answer = $binary->draw($jobs);
-
-        $this->assertNotSame(0, $answer['exit']);
-        $left = array_values(array_diff(scandir($folder), ['.', '..']));
-        sort($left);
-        $want = array_map('basename', $stay);
-        sort($want);
-        $this->assertSame($want, $left);
-    }
-
-    public function testTheLimitIsShortForARequestAndLongForTheCommandLine(): void
-    {
-        $binary = $this->sandbox->binary();
-
-        $this->assertSame(5.5, $binary->drawLimit(1, true));
-        $this->assertSame(12.5, $binary->drawLimit(15, true));
-        $this->assertSame(20.0, $binary->drawLimit(30, true));
-        $this->assertSame(20.0, $binary->drawLimit(5000, true), 'a request is never held longer');
-        $this->assertSame(65.0, $binary->drawLimit(1, false));
-        $this->assertSame(5060.0, $binary->drawLimit(1000, false));
-    }
-
     public function testALargeJobListDoesNotBlock(): void
     {
         $binary = $this->sandbox->binary();
-        $sizes = [];
+        $jobs = [];
         for ($i = 0; $i < 3000; $i++) {
-            $sizes[] = ['target' => $this->sandbox->root . '/vanish-' . $i . str_repeat('x', 100) . '.jpg'];
+            $name = 'vanish-' . $i . str_repeat('x', 100) . '.jpg';
+            $jobs[] = ['source' => '/' . $name, 'target' => $this->sandbox->root . '/' . $name . '.webp',
+                'format' => 'webp'];
         }
 
-        $answer = $binary->draw([['source' => '/a.jpg', 'sizes' => $sizes]]);
+        $answer = $binary->convert($jobs);
 
         $this->assertSame(0, $answer['exit']);
         $this->assertCount(3000, json_decode($answer['stdout'], true)['results']);

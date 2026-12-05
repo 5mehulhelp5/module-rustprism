@@ -3,17 +3,12 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Test\Unit\Model\Html;
 
-use Magento\Framework\Filesystem;
 use PHPUnit\Framework\TestCase;
-use Psr\Log\NullLogger;
 use Storeframe\Rustprism\Model\Copy\Locator;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Html\TagScanner;
-use Storeframe\Rustprism\Model\WorkList;
-use Storeframe\Rustprism\Test\Unit\Fixture\FixedClock;
-use Storeframe\Rustprism\Test\Unit\Fixture\MemoryCache;
-use Storeframe\Rustprism\Test\Unit\Fixture\MemoryWorkList;
+use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
 /**
@@ -24,39 +19,37 @@ class ImgRewriterTest extends TestCase
     private const WEBP_A = '<source type="image/webp" srcset="/media/rustprism/wysiwyg/a.jpg.webp">';
 
     /**
-     * @var MemoryWorkList
+     * @var Sandbox
      */
-    private MemoryWorkList $table;
+    private Sandbox $sandbox;
 
     protected function setUp(): void
     {
-        $this->table = new MemoryWorkList();
+        $this->sandbox = new Sandbox();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->sandbox->remove();
     }
 
     /**
-     * A rewriter whose locator fails the test when it touches a file.
+     * A rewriter over the files of the sandbox.
      *
      * @param array<string, mixed> $settings
      * @return ImgRewriter
      */
     private function rewriter(array $settings = []): ImgRewriter
     {
-        $settings = Shop::settings($settings);
-        $filesystem = $this->createStub(Filesystem::class);
-        $touched = new \LogicException('a page never looks at a file');
-        $filesystem->method('getDirectoryRead')->willThrowException($touched);
-        $filesystem->method('getDirectoryWrite')->willThrowException($touched);
         return new ImgRewriter(
             new TagScanner(),
-            new Locator(Shop::stores(), $filesystem, $settings),
-            new WorkList($this->table, $settings, new MemoryCache(), new FixedClock()),
-            $settings,
-            new NullLogger()
+            new Locator(Shop::stores(), $this->sandbox->mediaFilesystem()),
+            Shop::settings($settings)
         );
     }
 
     /**
-     * Rows in the state `done`.
+     * Originals with a good copy.
      *
      * @param string $format
      * @param string ...$paths
@@ -65,7 +58,8 @@ class ImgRewriterTest extends TestCase
     private function done(string $format, string ...$paths): void
     {
         foreach ($paths as $path) {
-            $this->table->seed($path, $format, ['state' => 'done']);
+            $this->sandbox->media($path, 'an original', 1000);
+            $this->sandbox->media('rustprism/' . $path . '.' . $format, 'copy', 1000);
         }
     }
 
@@ -97,7 +91,7 @@ class ImgRewriterTest extends TestCase
         return $decisions;
     }
 
-    public function testAPictureWithAFinishedCopyIsWrappedAndItsTagStaysByteForByte(): void
+    public function testAPictureWithACopyIsWrappedAndItsTagStaysByteForByte(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg');
         $img = '<img class="b" src="/media/wysiwyg/a.jpg" alt="a &amp; b" width=10 />';
@@ -108,7 +102,7 @@ class ImgRewriterTest extends TestCase
         );
     }
 
-    public function testEveryFinishedFormatGetsATypedSourceTheSmallerFormatFirst(): void
+    public function testEveryFormatWithACopyGetsATypedSourceTheSmallerFormatFirst(): void
     {
         $settings = [Settings::XML_PATH_FORMATS => 'webp,avif'];
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
@@ -127,7 +121,7 @@ class ImgRewriterTest extends TestCase
         );
     }
 
-    public function testAFormatThatIsNotSwitchedOnIsNotOfferedEvenWhenItsCopyIsFinished(): void
+    public function testAFormatThatIsNotSwitchedOnIsNotOfferedEvenWhenItHasACopy(): void
     {
         $this->done('avif', 'wysiwyg/a.jpg');
         $page = $this->page('<img src="/media/wysiwyg/a.jpg">');
@@ -136,17 +130,52 @@ class ImgRewriterTest extends TestCase
         $this->assertSame($page, $this->rewriter([Settings::XML_PATH_FORMATS => ''])->rewrite($page));
     }
 
-    public function testOnlyTheStateDoneIsOffered(): void
+    public function testOnlyAGoodCopyIsOffered(): void
     {
-        foreach (['new', 'skipped', 'failed', 'gone'] as $state) {
-            $this->table->seed('wysiwyg/' . $state . '.jpg', 'webp', ['state' => $state]);
-        }
-        $page = $this->page('<img src="/media/wysiwyg/new.jpg"><img src="/media/wysiwyg/skipped.jpg">'
-            . '<img src="/media/wysiwyg/failed.jpg"><img src="/media/wysiwyg/gone.jpg"><img src="/media/wysiwyg/unknown.jpg">');
+        $this->sandbox->media('wysiwyg/none.jpg', 'an original', 1000);
+        $this->sandbox->media('wysiwyg/marker.jpg', 'an original', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/marker.jpg.webp', '', 1000);
+        $this->sandbox->media('wysiwyg/replaced.jpg', 'a newer original', 2000);
+        $this->sandbox->media('rustprism/wysiwyg/replaced.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/gone.jpg.webp', 'copy', 1000);
+        $page = $this->page('<img src="/media/wysiwyg/none.jpg"><img src="/media/wysiwyg/marker.jpg">'
+            . '<img src="/media/wysiwyg/replaced.jpg"><img src="/media/wysiwyg/gone.jpg"><img src="/media/wysiwyg/unknown.jpg">');
         $rewriter = $this->rewriter();
 
         $this->assertSame($page, $rewriter->rewrite($page));
-        $this->assertSame(array_fill(0, 5, 'not-finished'), array_column($rewriter->decisions(), 'decision'));
+        $this->assertSame(array_fill(0, 5, 'no-copy'), array_column($rewriter->decisions(), 'decision'));
+    }
+
+    public function testAPictureInsideAnElementAScriptFillsIsLeftAlone(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $img = '<img src="/media/wysiwyg/a.jpg">';
+        $gallery = '<div class="gallery-placeholder" data-gallery-role="gallery-placeholder"><div><div>' . $img
+            . '</div></div><p>' . $img . '</p></div>';
+        $rewriter = $this->rewriter();
+
+        $out = $rewriter->rewrite($this->page('<div>' . $img . '</div>' . $gallery . '<div>' . $img . '</div>'));
+
+        $wrapped = '<div><picture data-rustprism>' . self::WEBP_A . $img . '</picture></div>';
+        $this->assertSame($this->page($wrapped . $gallery . $wrapped), $out);
+        $this->assertSame(
+            ['offered', 'in-container', 'in-container', 'offered'],
+            array_column($rewriter->decisions(), 'decision')
+        );
+    }
+
+    public function testAnElementCanOptOutEveryPictureInside(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $img = '<img src="/media/wysiwyg/a.jpg">';
+        $page = $this->page('<a href="/x" data-rustprism-skip>' . $img . '</a><ul DATA-RUSTPRISM-SKIP="1"><li>' . $img
+            . '<br><ul><li>' . $img . '</li></ul>' . $img . '</li></ul>');
+
+        $this->assertSame($page . $img, $this->rewriter()->rewrite($page) . $img);
+        $this->assertStringEndsWith(
+            '<picture data-rustprism>' . self::WEBP_A . $img . '</picture></body></html>',
+            $this->rewriter()->rewrite($this->page('<a data-rustprism-skip>' . $img . '</a>' . $img))
+        );
     }
 
     public function testTheUrlOfTheCopyIsWrittenTheWayTheOriginalsWas(): void
@@ -162,7 +191,7 @@ class ImgRewriterTest extends TestCase
         $this->assertStringContainsString('srcset="/media/rustprism/wysiwyg/my%20banner.jpg.webp"', $out);
     }
 
-    public function testAnExistingSrcsetIsMirroredWithItsDescriptorsAndSizesWhenEveryCandidateIsFinished(): void
+    public function testAnExistingSrcsetIsMirroredWithItsDescriptorsAndSizesWhenEveryCandidateHasACopy(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/a-600.jpg', 'wysiwyg/a-1200.jpg');
         $img = '<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a-600.jpg 600w,/media/wysiwyg/a-1200.jpg  1200w"'
@@ -181,10 +210,10 @@ class ImgRewriterTest extends TestCase
         );
     }
 
-    public function testASrcsetWithOneUnfinishedCandidateLeavesTheTagAlone(): void
+    public function testASrcsetWithOneCandidateWithoutACopyLeavesTheTagAlone(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/a-600.jpg');
-        $this->table->seed('wysiwyg/a-1200.jpg', 'webp', ['state' => 'new']);
+        $this->sandbox->media('wysiwyg/a-1200.jpg', 'an original', 1000);
         $page = $this->page('<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a-600.jpg 600w, /media/wysiwyg/a-1200.jpg 1200w">');
 
         $this->assertSame($page, $this->rewriter()->rewrite($page));
@@ -226,7 +255,7 @@ class ImgRewriterTest extends TestCase
 
     public function testEveryReasonToLeaveATagAloneLeavesItAlone(): void
     {
-        $this->done('webp', 'wysiwyg/a.jpg', 'logo/x.png', 'rustprism/wysiwyg/a.jpg', 'wysiwyg/a.gif');
+        $this->done('webp', 'wysiwyg/a.jpg', 'customer/x.png', 'catalog/tmp/x.png', 'wysiwyg/a.gif');
         $rewriter = $this->rewriter();
         $cases = [
             '<picture><img src="/media/wysiwyg/a.jpg"></picture>' => 'in-picture',
@@ -249,7 +278,11 @@ class ImgRewriterTest extends TestCase
             '<img src="https://cdn.example.com/media/wysiwyg/a.jpg">' => 'not-a-media-picture',
             '<img src="/static/frontend/a.jpg">' => 'not-a-media-picture',
             '<img src="/media/wysiwyg/../wysiwyg/a.jpg">' => 'not-a-media-picture',
-            '<img src="/media/logo/x.png">' => 'not-a-media-picture',
+            '<img src="/media/customer/x.png">' => 'not-a-media-picture',
+            '<img src="/media/catalog/tmp/x.png">' => 'not-a-media-picture',
+            '<div data-gallery-role="gallery-placeholder"><img src="/media/wysiwyg/a.jpg"></div>' => 'in-container',
+            '<section data-gallery-role><p><img src="/media/wysiwyg/a.jpg"></p></section>' => 'in-container',
+            '<p data-rustprism-skip><img src="/media/wysiwyg/a.jpg"></p>' => 'in-container',
             '<img src="/media/rustprism/wysiwyg/a.jpg">' => 'not-a-media-picture',
             '<img src="/media/wysiwyg/a.gif">' => 'not-a-media-picture',
             '<img src="{{media url=wysiwyg/a.jpg}}">' => 'not-a-media-picture',
@@ -258,7 +291,7 @@ class ImgRewriterTest extends TestCase
             '<img src="/media/wysiwyg/a.jpg"><link rel="preload" as="image" href="/media/wysiwyg/a.jpg">' => 'preloaded',
             '<link rel="prefetch PRELOAD" as="IMAGE" href="https://shop.test/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
             '<link rel="preload" as="image" imagesrcset="/media/wysiwyg/x.jpg 1x, /media/wysiwyg/a.jpg 2x"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
-            '<img src="/media/wysiwyg/unknown.jpg">' => 'not-finished',
+            '<img src="/media/wysiwyg/unknown.jpg">' => 'no-copy',
         ];
         foreach ($cases as $body => $decision) {
             $page = $this->page($body);
@@ -299,7 +332,7 @@ class ImgRewriterTest extends TestCase
     public function testInTheTrapCorpusOnlyTheWrappedTagsChangeAndEveryOtherByteStays(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg', 'wysiwyg/c.png', 'wysiwyg/hero.jpg');
-        $this->table->seed('wysiwyg/zzz.jpg', 'webp', ['state' => 'new']);
+        $this->sandbox->media('wysiwyg/zzz.jpg', 'an original', 1000);
         $html = $this->traps();
         $rewriter = $this->rewriter();
 
@@ -311,7 +344,7 @@ class ImgRewriterTest extends TestCase
         $this->assertSame($offered, array_keys(array_filter($decisions, static fn (string $d): bool => $d === 'offered')));
         $this->assertSame([
             'T03' => 'attribute data-bind', 'T08' => 'attribute data-src', 'T09' => 'in-picture', 'T10' => 'in-picture',
-            'T11' => 'in-picture', 'T18' => 'not-a-media-picture', 'T19' => 'not-finished', 'T20' => 'not-finished',
+            'T11' => 'in-picture', 'T18' => 'not-a-media-picture', 'T19' => 'no-copy', 'T20' => 'no-copy',
             'T21' => 'no-src', 'T22' => 'not-a-media-picture', 'T33' => 'not-a-media-picture', 'T52' => 'doubtful',
             'T59' => 'attribute data-rustprism-skip', 'T60' => 'in-picture', 'T61' => 'preloaded', 'T26' => 'in-picture',
             'T64' => 'in-picture', 'T32' => 'in-picture',
@@ -353,146 +386,17 @@ class ImgRewriterTest extends TestCase
         $this->assertSame($once, $rewriter->rewrite($once));
 
         $this->done('webp', 'wysiwyg/zzz.jpg', 'wysiwyg/unknown.jpg');
-        $all = $rewriter->rewrite($this->traps());
+        $all = $this->rewriter()->rewrite($this->traps());
+        $this->assertNotSame($once, $all);
         $this->assertSame($all, $rewriter->rewrite($all));
         $this->assertSame($all, $rewriter->rewrite($rewriter->rewrite($all)));
-
-        $simple = $rewriter->rewrite($this->page('<img src="/media/wysiwyg/a.jpg">'));
-        $queries = $this->table->queries['states'];
-        $this->assertSame($simple, $rewriter->rewrite($simple));
-        $this->assertSame($queries, $this->table->queries['states'], 'a page that is done is not even looked up');
-    }
-
-    public function testTheWorkListIsReadOnceForAPageAndNotAtAllWithoutCandidates(): void
-    {
-        $this->done('webp', 'wysiwyg/a.jpg');
-        $rewriter = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp']);
-        $body = '';
-        for ($n = 0; $n < 60; $n++) {
-            $body .= '<img src="/media/catalog/product/cache/0f/p' . $n . '.jpg" srcset="/media/wysiwyg/a.jpg 1x, /media/wysiwyg/s' . $n . '.jpg 2x">';
-        }
-
-        $rewriter->rewrite($this->page($body));
-        $this->assertSame(['states' => 1], $this->table->queries);
-
-        $this->table->queries = [];
-        $rewriter->rewrite($this->page('<p>no pictures</p><img src="/static/x.png"><img src="data:image/gif;base64,AA">'));
-        $rewriter->rewrite('');
-        $this->assertSame([], $this->table->queries);
-    }
-
-    public function testNothingIsAddedToTheWorkListUnlessAsked(): void
-    {
-        $this->rewriter()->rewrite($this->page('<img src="/media/wysiwyg/unknown.jpg">'));
-
-        $this->assertSame([], $this->table->rows);
-    }
-
-    public function testUnknownPicturesAreAddedInOneStatementForEveryFormat(): void
-    {
-        $this->done('webp', 'wysiwyg/a.jpg');
-        $this->done('avif', 'wysiwyg/a.jpg');
-        $this->done('webp', 'wysiwyg/only-webp.jpg');
-        $rewriter = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp']);
-
-        $out = $rewriter->rewrite($this->page(
-            '<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/only-webp.jpg">'
-            . '<img src="/media/wysiwyg/u1.jpg"><img src="/media/wysiwyg/u1.jpg">'
-            . '<img src="/media/wysiwyg/u2.png" srcset="/media/wysiwyg/u2.png 1x, /media/wysiwyg/u3.png 2x">'
-            . '<img src="/media/wysiwyg/skipped.jpg" data-rustprism-skip><img src="/media/logo/outside.png">'
-            . '<picture><img src="/media/wysiwyg/in-picture.jpg"></picture>'
-        ), true);
-
-        $this->assertSame(1, $this->table->queries['insert']);
-        $added = [];
-        foreach ($this->table->rows as $row) {
-            if ($row['state'] === 'new') {
-                $added[] = $row['path'] . ' ' . $row['format'];
-            }
-        }
-        sort($added);
-        $this->assertSame([
-            'wysiwyg/only-webp.jpg avif',
-            'wysiwyg/u1.jpg avif', 'wysiwyg/u1.jpg webp',
-            'wysiwyg/u2.png avif', 'wysiwyg/u2.png webp',
-            'wysiwyg/u3.png avif', 'wysiwyg/u3.png webp',
-        ], $added);
-        $this->assertStringContainsString('only-webp.jpg.webp', $out, 'the page is still rewritten');
-
-        $this->table->queries = [];
-        $rewriter->rewrite($this->page('<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/u1.jpg">'), true);
-        $this->assertSame(['states' => 1], $this->table->queries, 'known pictures are not added again');
-    }
-
-    public function testOnePageAddsALimitedNumberOfPictures(): void
-    {
-        $body = '';
-        for ($n = 0; $n < 80; $n++) {
-            $body .= '<img src="/media/wysiwyg/p' . $n . '.jpg">';
-        }
-
-        $this->rewriter()->rewrite($this->page($body), true);
-
-        $this->assertCount(ImgRewriter::QUEUE_PER_PAGE, $this->table->rows);
-        $this->assertSame(1, $this->table->queries['insert']);
-    }
-
-    public function testTheRowLimitOfTheWorkListHolds(): void
-    {
-        $this->rewriter([Settings::XML_PATH_ROW_CAP => '3'])->rewrite(
-            $this->page('<img src="/media/wysiwyg/1.jpg"><img src="/media/wysiwyg/2.jpg"><img src="/media/wysiwyg/3.jpg"><img src="/media/wysiwyg/4.jpg">'),
-            true
-        );
-
-        $this->assertCount(3, $this->table->rows);
-    }
-
-    public function testAddingThatFailsNeverFailsThePage(): void
-    {
-        $this->done('webp', 'wysiwyg/a.jpg');
-        $failing = new class ($this->table) extends MemoryWorkList {
-            /**
-             * @param MemoryWorkList $table
-             */
-            public function __construct(private readonly MemoryWorkList $table)
-            {
-            }
-
-            /**
-             * @inheritdoc
-             */
-            public function states(array $hashes, array $formats): array
-            {
-                return $this->table->states($hashes, $formats);
-            }
-
-            /**
-             * @inheritdoc
-             */
-            public function insert(array $rows): int
-            {
-                throw new \RuntimeException('deadlock');
-            }
-        };
-        $settings = Shop::settings();
-        $rewriter = new ImgRewriter(
-            new TagScanner(),
-            new Locator(Shop::stores(), $this->createStub(Filesystem::class), $settings),
-            new WorkList($failing, $settings, new MemoryCache(), new FixedClock()),
-            $settings,
-            new NullLogger()
-        );
-
-        $out = $rewriter->rewrite($this->page('<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/unknown.jpg">'), true);
-
-        $this->assertStringContainsString('<picture data-rustprism>' . self::WEBP_A, $out);
     }
 
     public function testAPageOfManyPicturesIsRewrittenQuickly(): void
     {
         $body = '';
         for ($n = 0; $n < 2000; $n++) {
-            $this->table->seed('catalog/product/cache/0f/p' . $n . '.jpg', 'webp', ['state' => 'done']);
+            $this->done('webp', 'catalog/product/cache/0f/p' . $n . '.jpg');
             $body .= '<li class="item"><a href="/p' . $n . '.html"><img class="photo" src="https://shop.test/media/catalog/product/cache/0f/p'
                 . $n . '.jpg" alt="p" width="240" height="300" loading="lazy"></a><script type="text/x-magento-init">{"a":1}</script></li>';
         }

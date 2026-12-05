@@ -5,30 +5,44 @@ namespace Storeframe\Rustprism\Model\Copy;
 
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
 /**
- * From a picture's URL to its path under the media directory, its file, and the path and URL of a copy.
+ * From a picture's URL to its path under the media directory, its file, and the path, URL and state of
+ * a copy.
  *
  * A copy of `<path>` in a format lives at `rustprism/<path>.<format>` under the media directory: one
  * folder for every copy, nothing next to originals, and the original's full name in the copy's, so
  * `a.jpg` and `a.png` have copies of their own.
  *
+ * The files are all there is to know about a copy. It is good while it has content and is not older
+ * than its original (the converter gives it the original's modification time). An empty file at the
+ * copy's path is a marker: this original was tried and gets no copy. A copy or a marker older than
+ * its original counts for nothing, and the background job makes it again.
+ *
  * A URL is a media picture only when it starts with a base media URL of the request's store (secure or
  * plain; written in full, without its scheme, or from the root when the media host is the shop's host),
  * and what follows is a plain path. Anything unusual in it is not followed up: the picture is left alone.
  */
-class Locator
+class Locator implements ResetAfterRequestInterface
 {
-    /** The longest path a row holds. */
+    /** A longer path is left alone. */
     private const MAX_PATH = 1024;
 
     /** What the program converts, by the name of the file. */
     private const EXTENSIONS = ['jpg', 'jpeg', 'png'];
 
-    /** First folders under the media directory that never hold pictures of pages. */
-    private const EXCLUDED = ['tmp', 'captcha', 'import', 'downloadable'];
+    /**
+     * First folders under the media directory whose pictures get no copies: Magento's temporary and
+     * import folders, and the ones the web server does not hand out (a copy would be public).
+     */
+    private const EXCLUDED = ['tmp', 'captcha', 'import', 'importexport', 'downloadable', 'customer',
+        'customer_address', 'custom_options'];
+
+    /** A folder of this name is temporary wherever it lies. */
+    private const TEMPORARY = 'tmp';
 
     /**
      * @var array<int|string, list<string>> the ways a media URL of a store can start, the longest first
@@ -36,15 +50,33 @@ class Locator
     private array $prefixes = [];
 
     /**
+     * @var array<string, bool> whether a copy may be offered, by format and path, for this request
+     */
+    private array $offered = [];
+
+    /**
+     * @var array<string, int|null> the modification time of originals looked at for this request
+     */
+    private array $originals = [];
+
+    /**
      * @param StoreManagerInterface $storeManager
      * @param Filesystem $filesystem
-     * @param Settings $settings
      */
     public function __construct(
         private readonly StoreManagerInterface $storeManager,
-        private readonly Filesystem $filesystem,
-        private readonly Settings $settings
+        private readonly Filesystem $filesystem
     ) {
+    }
+
+    /**
+     * @inheritdoc
+     */
+    public function _resetState(): void
+    {
+        $this->prefixes = [];
+        $this->offered = [];
+        $this->originals = [];
     }
 
     /**
@@ -97,31 +129,19 @@ class Locator
      * Whether a media-relative path is a picture that gets copies.
      *
      * @param string $path
-     * @param bool $underRoots false leaves the configured folders out of the question (a path named by hand)
      * @return bool
      */
-    public function eligible(string $path, bool $underRoots = true): bool
+    public function eligible(string $path): bool
     {
         if (!$this->plain($path) || $this->excluded($path)) {
             return false;
         }
         $dot = strrpos($path, '.');
-        if ($dot === false || !in_array(strtolower(substr($path, $dot + 1)), self::EXTENSIONS, true)) {
-            return false;
-        }
-        if (!$underRoots) {
-            return true;
-        }
-        foreach ($this->settings->roots() as $root) {
-            if (str_starts_with($path, $root . '/')) {
-                return true;
-            }
-        }
-        return false;
+        return $dot !== false && in_array(strtolower(substr($path, $dot + 1)), self::EXTENSIONS, true);
     }
 
     /**
-     * Whether a media-relative folder is one whose pictures never get copies.
+     * Whether a media-relative path lies in a folder whose pictures never get copies.
      *
      * @param string $path
      * @return bool
@@ -129,11 +149,9 @@ class Locator
     public function excluded(string $path): bool
     {
         $segments = explode('/', $path);
-        $first = $segments[0];
-        return $first === Settings::COPY_FOLDER
-            || in_array($first, self::EXCLUDED, true)
-            || str_starts_with($first, 'customer')
-            || in_array('tmp', $segments, true);
+        return $segments[0] === Settings::COPY_FOLDER
+            || in_array($segments[0], self::EXCLUDED, true)
+            || in_array(self::TEMPORARY, $segments, true);
     }
 
     /**
@@ -149,56 +167,121 @@ class Locator
     }
 
     /**
-     * The file of a copy.
+     * Whether a page may offer the copy of a picture: the file is there, has content and is not older
+     * than the original.
      *
-     * @param string $path
-     * @param string $format
-     * @return string absolute path
-     */
-    public function copyFile(string $path, string $format): string
-    {
-        return $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
-            ->getAbsolutePath($this->copyPath($path, $format));
-    }
-
-    /**
-     * Makes the folder the copies of a picture are written to.
-     *
-     * @param string $path
-     * @return void
-     */
-    public function prepare(string $path): void
-    {
-        $copy = $this->copyPath($path, Settings::FORMATS[0]);
-        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->create(substr($copy, 0, (int) strrpos($copy, '/')));
-    }
-
-    /**
-     * Whether the file of a copy is there.
+     * One look at the copy, and one at the original when there is a copy; both are remembered for the
+     * request.
      *
      * @param string $path
      * @param string $format
      * @return bool
      */
-    public function hasCopy(string $path, string $format): bool
+    public function offered(string $path, string $format): bool
     {
-        return $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->isFile($this->copyPath($path, $format));
+        $key = $format . ' ' . $path;
+        if (!isset($this->offered[$key])) {
+            $copy = $this->stat($this->copyPath($path, $format));
+            $good = $copy !== null && $copy['size'] > 0;
+            if ($good && !array_key_exists($path, $this->originals)) {
+                $this->originals[$path] = $this->stat($path)['mtime'] ?? null;
+            }
+            $this->offered[$key] = $good && $this->originals[$path] !== null
+                && $copy['mtime'] >= $this->originals[$path];
+        }
+        return $this->offered[$key];
     }
 
     /**
-     * Removes the file of a copy when there is one.
+     * What is at the path of a copy for an original with this modification time: `copy`, `marker` (an
+     * empty file: tried, no copy), or null when there is nothing or it is older than the original.
      *
      * @param string $path
      * @param string $format
-     * @return void
+     * @param int $mtime the original's modification time
+     * @return array{kind:string, size:int}|null
      */
-    public function removeCopy(string $path, string $format): void
+    public function copyState(string $path, string $format, int $mtime): ?array
+    {
+        $copy = $this->stat($this->copyPath($path, $format));
+        if ($copy === null || $copy['mtime'] < $mtime) {
+            return null;
+        }
+        return ['kind' => $copy['size'] > 0 ? 'copy' : 'marker', 'size' => $copy['size']];
+    }
+
+    /**
+     * The size and modification time of a regular file under the media directory; null when it is
+     * not there.
+     *
+     * @param string $path
+     * @return array{size:int, mtime:int}|null
+     */
+    public function stat(string $path): ?array
+    {
+        try {
+            $stat = $this->filesystem->getDirectoryRead(DirectoryList::MEDIA)->stat($path);
+        } catch (\Throwable $e) {
+            return null;
+        }
+        if (((int) ($stat['mode'] ?? 0) & 0170000) !== 0100000) {
+            return null;
+        }
+        return ['size' => (int) $stat['size'], 'mtime' => (int) $stat['mtime']];
+    }
+
+    /**
+     * The file a copy is written to, with its folder made.
+     *
+     * @param string $path
+     * @param string $format
+     * @return string absolute path
+     */
+    public function prepare(string $path, string $format): string
     {
         $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
         $copy = $this->copyPath($path, $format);
-        if ($media->isFile($copy)) {
-            $media->delete($copy);
+        $media->create(substr($copy, 0, (int) strrpos($copy, '/')));
+        return $media->getAbsolutePath($copy);
+    }
+
+    /**
+     * Gives the copy that was just written the modification time of the original it was made from.
+     *
+     * False when there is no copy with content.
+     *
+     * @param string $path
+     * @param string $format
+     * @param int $mtime
+     * @return bool
+     */
+    public function seal(string $path, string $format, int $mtime): bool
+    {
+        $copy = $this->copyPath($path, $format);
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the copy was written by another process
+        clearstatcache();
+        if (($this->stat($copy)['size'] ?? 0) <= 0) {
+            return false;
         }
+        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->touch($copy, $mtime);
+        return true;
+    }
+
+    /**
+     * Leaves the marker that an original was tried and gets no copy: an empty file at the copy's path,
+     * with the original's modification time.
+     *
+     * @param string $path
+     * @param string $format
+     * @param int $mtime
+     * @return void
+     */
+    public function mark(string $path, string $format, int $mtime): void
+    {
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+        $copy = $this->copyPath($path, $format);
+        $media->writeFile($copy, '');
+        $media->touch($copy, $mtime);
     }
 
     /**
@@ -241,7 +324,7 @@ class Locator
      * @param string $path
      * @return bool
      */
-    private function plain(string $path): bool
+    public function plain(string $path): bool
     {
         if ($path === '' || strlen($path) > self::MAX_PATH || $path[0] === '-'
             || preg_match('~[\x00-\x1f\x7f\\\\]~', $path) || !mb_check_encoding($path, 'UTF-8')) {

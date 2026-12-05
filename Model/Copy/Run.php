@@ -5,34 +5,28 @@ namespace Storeframe\Rustprism\Model\Copy;
 
 use Magento\Framework\Lock\LockManagerInterface;
 use Storeframe\Rustprism\Model\Clock;
-use Storeframe\Rustprism\Model\ResourceModel\WorkList;
+use Storeframe\Rustprism\Model\Readiness;
+use Storeframe\Rustprism\Model\VarFile;
 
 /**
- * One run over the work list, for the cron job and the command alike.
+ * One run over the pictures of the media directory, for the cron job and the command alike.
  *
- * Only one run works at a time: a second one finds the lock held and ends. The order of the work:
- * originals that were decided long ago are looked at again, new pictures get their first look, then
- * the new rows are converted in small lists, the largest originals first, and at the end copies that
- * no page can name any more are removed.
+ * Only one run works at a time: a second one finds the lock held and ends. A run walks the media
+ * directory and converts, in small lists, every picture that has neither a good copy nor a marker in
+ * a wanted format. When its time budget is used up it writes down the picture it stopped behind
+ * (`var/rustprism/cursor.json`), and the next run goes on from there. A walk that reaches the end
+ * removes that note and then clears the copy folder of what belongs to originals that are gone.
  *
- * The time budget is checked before every list, and the program may take what is left of the budget
- * and half a minute for a list, so a run ends at most half a minute after its budget. A picture that
- * failed before is converted in a list of its own, so that a picture the program cannot get through
- * costs the pictures next to it one try at most.
+ * The budget is checked before every list, and the program may take what is left of the budget and
+ * half a minute for a list, so a run ends about half a minute after its budget at the latest. When
+ * the program ends badly on a list, its pictures are handed over one at a time, at least one of them
+ * whatever the budget, so that a picture the program cannot get through costs the others nothing.
  */
 class Run
 {
     public const LOCK = 'storeframe_rustprism_convert';
-
-    /** Seconds after which the original of a decided row is looked at again. */
-    private const RECHECK_AFTER = 3600;
-
-    /** Rows looked at again per run; a look reads no picture data. */
-    private const RECHECK_ROWS = 2000;
-
-    private const MEASURE_ROWS = 500;
-
-    private const CLEAN_ROWS = 1000;
+    public const CURSOR_FILE = 'cursor.json';
+    public const LAST_RUN_FILE = 'last_run.json';
 
     /** Copies per list for each thread, and the most a list holds. */
     private const LIST_PER_THREAD = 4;
@@ -41,43 +35,67 @@ class Run
     /** Seconds the program may run past the budget before it is stopped. */
     private const OVERRUN = 30.0;
 
+    /** Pictures with nothing to do between two looks at the clock. */
+    private const LOOK_EVERY = 1000;
+
     /**
-     * @param Conditions $conditions
+     * @param Settings $settings
+     * @param Readiness $readiness
      * @param LockManagerInterface $lockManager
-     * @param WorkList $resource
-     * @param SourceCheck $sourceCheck
+     * @param Walker $walker
+     * @param Locator $locator
      * @param Converter $converter
-     * @param Cleaner $cleaner
-     * @param LastConversion $lastConversion
+     * @param VarFile $varFile
      * @param Clock $clock
      */
     public function __construct(
-        private readonly Conditions $conditions,
+        private readonly Settings $settings,
+        private readonly Readiness $readiness,
         private readonly LockManagerInterface $lockManager,
-        private readonly WorkList $resource,
-        private readonly SourceCheck $sourceCheck,
+        private readonly Walker $walker,
+        private readonly Locator $locator,
         private readonly Converter $converter,
-        private readonly Cleaner $cleaner,
-        private readonly LastConversion $lastConversion,
+        private readonly VarFile $varFile,
         private readonly Clock $clock
     ) {
     }
 
     /**
-     * Works on the list until it is empty or the budget is used up.
+     * Null when copies can be made; otherwise why not.
+     *
+     * @return string|null
+     */
+    public function problem(): ?string
+    {
+        if (!$this->settings->enabled()) {
+            return 'making copies is switched off';
+        }
+        if ($this->settings->formats() === []) {
+            return 'no format is chosen';
+        }
+        return $this->readiness->storageProblem() ?? $this->readiness->binaryProblem();
+    }
+
+    /**
+     * Converts what needs it until the walk is through or the budget is used up.
      *
      * `status` is `ok`, `not_ready` (a condition fails; `reason` says which), `locked` (another run is
      * at work) or `stopped` (the program could not be used; `reason` says why). `left` says that the
-     * budget ended with pictures still waiting.
+     * budget ended before the walk did.
      *
      * @param float $budget seconds; 0 for no limit
-     * @param list<string>|null $formats the formats to convert; null for the configured ones
+     * @param list<string>|null $formats the formats to make; null for the configured ones
+     * @param string|null $path only this folder or file under the media directory; null for all of it
      * @param callable|null $progress called with the totals so far after every list
      * @return array<string, mixed>
      */
-    public function execute(float $budget = 0.0, ?array $formats = null, ?callable $progress = null): array
-    {
-        $problem = $this->conditions->problem();
+    public function execute(
+        float $budget = 0.0,
+        ?array $formats = null,
+        ?string $path = null,
+        ?callable $progress = null
+    ): array {
+        $problem = $this->problem();
         if ($problem !== null) {
             return ['status' => 'not_ready', 'reason' => $problem];
         }
@@ -85,8 +103,10 @@ class Run
             return ['status' => 'locked', 'reason' => 'another run is at work'];
         }
         try {
-            $result = $this->work($budget, $formats, $progress);
-            $this->lastConversion->write($result);
+            $formats ??= $this->settings->formats();
+            $result = $this->work($budget, $formats, $path, $progress);
+            $this->varFile->write(self::LAST_RUN_FILE, $result + ['time' => gmdate('c', (int) $this->clock->now()),
+                'formats' => $formats, 'path' => $path]);
             return $result;
         } finally {
             $this->lockManager->unlock(self::LOCK);
@@ -94,77 +114,166 @@ class Run
     }
 
     /**
+     * The last run as it was written down; null when there was none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function last(): ?array
+    {
+        return $this->varFile->read(self::LAST_RUN_FILE);
+    }
+
+    /**
      * The work of a run, under the lock.
      *
      * @param float $budget
-     * @param list<string>|null $formats
+     * @param list<string> $formats
+     * @param string|null $path
      * @param callable|null $progress
      * @return array<string, mixed>
      */
-    private function work(float $budget, ?array $formats, ?callable $progress): array
+    private function work(float $budget, array $formats, ?string $path, ?callable $progress): array
     {
         $start = $this->clock->now();
         $left = fn (): ?float => $budget > 0 ? $start + $budget - $this->clock->now() : null;
-        $over = static fn (?float $seconds): bool => $seconds !== null && $seconds <= 0;
-        $formats ??= $this->conditions->formats();
-        $totals = ['status' => 'ok', 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0, 'bytes_in' => 0,
-            'bytes_out' => 0, 'seconds' => 0.0, 'changed' => 0, 'gone' => 0, 'removed' => 0, 'left' => false];
-
-        $looked = $this->sourceCheck->recheck((int) $start - self::RECHECK_AFTER, self::RECHECK_ROWS);
-        $totals['changed'] = $looked['changed'];
-        $totals['gone'] = $looked['gone'];
-        while (!$over($left()) && $this->sourceCheck->measure(self::MEASURE_ROWS) === self::MEASURE_ROWS) {
-            continue;
-        }
-
+        $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
+            'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
+        $whole = $path === null;
+        $cursor = $whole ? $this->cursor($formats) : null;
         $size = max(1, min(self::LIST_MOST, self::LIST_PER_THREAD * $this->converter->threads()));
-        while (true) {
-            $rows = $this->nextList($formats, $size);
-            if ($rows === []) {
-                break;
+        $list = [];
+        $last = $cursor;
+        $idle = 0;
+        foreach ($this->walker->pictures($path, $cursor) as $picture => $stat) {
+            $totals['seen']++;
+            $wanted = 0;
+            foreach ($formats as $format) {
+                if ($this->locator->copyState($picture, $format, $stat['mtime']) === null) {
+                    $list[] = ['path' => $picture, 'format' => $format];
+                    $wanted++;
+                }
             }
-            $seconds = $left();
-            if ($over($seconds)) {
-                $totals['left'] = true;
-                break;
+            if ($wanted === 0) {
+                $last = $list === [] ? $picture : $last;
+                if (++$idle % self::LOOK_EVERY === 0 && ($left() ?? 1.0) <= 0) {
+                    $totals['left'] = true;
+                    break;
+                }
+                continue;
             }
-            $counts = $this->converter->convert($rows, $seconds === null ? null : $seconds + self::OVERRUN);
-            foreach (['done', 'skipped', 'failed', 'missing', 'bytes_in', 'bytes_out', 'seconds'] as $name) {
-                $totals[$name] += $counts[$name];
-            }
-            if ($counts['status'] !== 'ok') {
-                $totals['status'] = 'stopped';
-                $totals['reason'] = (string) ($counts['reason'] ?? '');
-                break;
-            }
-            if ($progress !== null) {
-                $progress($totals);
-            }
-            if ($counts['done'] + $counts['skipped'] + $counts['failed'] + $counts['missing'] === 0) {
-                break;
+            if (count($list) >= $size) {
+                if (!$this->flush($list, $left, $totals, $progress)) {
+                    break;
+                }
+                $last = $picture;
+                $this->keep($whole, $formats, $last);
             }
         }
-        $totals['removed'] = $this->cleaner->clean(self::CLEAN_ROWS);
+        if ($totals['status'] === 'ok' && !$totals['left'] && $list !== []) {
+            $this->flush($list, $left, $totals, $progress);
+        }
+        if ($whole && $totals['status'] === 'ok' && !$totals['left']) {
+            $this->varFile->delete(self::CURSOR_FILE);
+            $totals['removed'] = $this->walker->clean();
+        } elseif ($whole) {
+            $this->keep(true, $formats, $last);
+            $totals['cursor'] = $last;
+        }
         $totals['seconds'] = round((float) $totals['seconds'], 2);
+        $totals['took'] = round($this->clock->now() - $start, 2);
         return $totals;
     }
 
     /**
-     * The next rows to convert together: the largest originals first, and a row that failed before alone.
+     * Converts the list and empties it; false when the run has to end here (the list stays unconverted
+     * when the budget is used up).
+     *
+     * @param list<array{path:string, format:string}> $list emptied when it was worked on
+     * @param callable $left the seconds left of the budget, or null without one
+     * @param array<string, mixed> $totals counted up
+     * @param callable|null $progress
+     * @return bool
+     */
+    private function flush(array &$list, callable $left, array &$totals, ?callable $progress): bool
+    {
+        $seconds = $left();
+        if ($seconds !== null && $seconds <= 0) {
+            $totals['left'] = true;
+            return false;
+        }
+        if ($list === []) {
+            return true;
+        }
+        $counts = $this->converter->convert($list, $seconds === null ? null : $seconds + self::OVERRUN);
+        $this->add($totals, $counts);
+        if ($counts['status'] === 'retry') {
+            foreach ($list as $n => $job) {
+                $seconds = $left();
+                if ($n > 0 && $seconds !== null && $seconds <= 0) {
+                    $totals['left'] = true;
+                    return false;
+                }
+                $counts = $this->converter->convert([$job]);
+                $this->add($totals, $counts);
+                if ($counts['status'] === 'stopped') {
+                    break;
+                }
+            }
+        }
+        $list = [];
+        if ($counts['status'] === 'stopped') {
+            $totals['status'] = 'stopped';
+            $totals['reason'] = (string) ($counts['reason'] ?? '');
+            return false;
+        }
+        if ($progress !== null) {
+            $progress($totals);
+        }
+        return true;
+    }
+
+    /**
+     * Adds what one list gave to the totals of the run.
+     *
+     * @param array<string, mixed> $totals
+     * @param array<string, mixed> $counts
+     * @return void
+     */
+    private function add(array &$totals, array $counts): void
+    {
+        foreach (['done', 'skipped', 'failed', 'missing', 'bytes_in', 'bytes_out', 'seconds'] as $name) {
+            $totals[$name] += $counts[$name];
+        }
+        foreach ($counts['reasons'] as $reason => $number) {
+            $totals['reasons'][$reason] = ($totals['reasons'][$reason] ?? 0) + $number;
+        }
+    }
+
+    /**
+     * The picture an earlier run of the whole directory stopped behind, when it made the same formats.
      *
      * @param list<string> $formats
-     * @param int $size
-     * @return list<array<string, mixed>>
+     * @return string|null
      */
-    private function nextList(array $formats, int $size): array
+    private function cursor(array $formats): ?string
     {
-        $list = [];
-        foreach ($this->resource->pending($formats, $size) as $row) {
-            if ((int) $row['tries'] > 0) {
-                return $list === [] ? [$row] : $list;
-            }
-            $list[] = $row;
+        $kept = $this->varFile->read(self::CURSOR_FILE);
+        $path = $kept['path'] ?? null;
+        return is_string($path) && $path !== '' && ($kept['formats'] ?? null) === $formats ? $path : null;
+    }
+
+    /**
+     * Writes down the picture a run of the whole directory has come to.
+     *
+     * @param bool $whole
+     * @param list<string> $formats
+     * @param string|null $path
+     * @return void
+     */
+    private function keep(bool $whole, array $formats, ?string $path): void
+    {
+        if ($whole && $path !== null) {
+            $this->varFile->write(self::CURSOR_FILE, ['path' => $path, 'formats' => $formats]);
         }
-        return $list;
     }
 }

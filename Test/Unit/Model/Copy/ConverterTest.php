@@ -4,22 +4,21 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Test\Unit\Model\Copy;
 
 use PHPUnit\Framework\TestCase;
-use Storeframe\Rustprism\Model\Copy\Settings;
-use Storeframe\Rustprism\Test\Unit\Fixture\CopyKit;
+use Storeframe\Rustprism\Test\Unit\Fixture\Kit;
 
 /**
- * What a row becomes after the program was asked for its copy.
+ * What a list of copies leaves on disk: copies with the time of their original, and markers.
  */
 class ConverterTest extends TestCase
 {
     /**
-     * @var CopyKit
+     * @var Kit
      */
-    private CopyKit $kit;
+    private Kit $kit;
 
     protected function setUp(): void
     {
-        $this->kit = new CopyKit();
+        $this->kit = new Kit();
     }
 
     protected function tearDown(): void
@@ -27,270 +26,161 @@ class ConverterTest extends TestCase
         $this->kit->sandbox->remove();
     }
 
-    public function testTheJobNamesTheOriginalTheCopyTheQualityAndTheSavingACopyMustBring(): void
+    /**
+     * @param string ...$paths written as originals
+     * @return list<array{path:string, format:string}>
+     */
+    private function jobs(string ...$paths): array
     {
-        $kit = new CopyKit([Settings::XML_PATH_QUALITY . 'avif' => '55', Settings::XML_PATH_THREADS => '3']);
-        $rows = [$kit->picture('wysiwyg/a.jpg'), $kit->picture('wysiwyg/a.jpg', 'avif')];
-
-        $kit->converter()->convert($rows, 42.0);
-
-        $this->assertSame(['jobs' => [
-            ['source' => $kit->sandbox->root . '/media/wysiwyg/a.jpg', 'target' => $kit->copy('wysiwyg/a.jpg'),
-                'format' => 'webp', 'quality' => 80, 'min_saving_percent' => 10],
-            ['source' => $kit->sandbox->root . '/media/wysiwyg/a.jpg', 'target' => $kit->copy('wysiwyg/a.jpg', 'avif'),
-                'format' => 'avif', 'quality' => 55, 'min_saving_percent' => 10],
-        ]], $kit->sandbox->lastInput());
-        $this->assertSame(['convert', '--threads', '3'], $kit->sandbox->lastArgs());
-        $kit->sandbox->remove();
+        return array_map(fn (string $path): array => ['path' => $this->kit->picture($path), 'format' => 'webp'], $paths);
     }
 
-    public function testWithoutAThreadSettingHalfTheCoresAreUsedAtTheLowestPriority(): void
+    public function testACopyIsWrittenAndGetsTheTimeOfItsOriginal(): void
     {
-        $this->kit->converter()->convert([$this->kit->picture('wysiwyg/a.jpg')]);
+        $counts = $this->kit->converter()->convert($this->jobs('wysiwyg/a.jpg', 'catalog/product/a/b/ab.png'));
 
-        $this->assertSame(['convert', '--threads', '2'], $this->kit->sandbox->lastArgs());
+        $this->assertSame('ok', $counts['status']);
+        $this->assertSame(2, $counts['done']);
+        $this->assertSame(22, $counts['bytes_in']);
+        $this->assertSame(8, $counts['bytes_out']);
+        $this->assertSame('copy', file_get_contents($this->kit->copy('wysiwyg/a.jpg')));
+        $this->assertSame(Kit::MTIME, filemtime($this->kit->copy('wysiwyg/a.jpg')));
+        $this->assertTrue($this->kit->locator->offered('catalog/product/a/b/ab.png', 'webp'));
+    }
+
+    public function testTheProgramGetsTheFixedQualitiesHalfTheCoresAndTheLowestPriority(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+
+        $this->kit->converter(6)->convert([['path' => 'wysiwyg/a.jpg', 'format' => 'webp'],
+            ['path' => 'wysiwyg/a.jpg', 'format' => 'avif']]);
+
+        $root = $this->kit->sandbox->root . '/media/';
+        $this->assertSame(['jobs' => [
+            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'rustprism/wysiwyg/a.jpg.webp', 'format' => 'webp',
+                'quality' => 80, 'min_saving_percent' => 10],
+            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'rustprism/wysiwyg/a.jpg.avif', 'format' => 'avif',
+                'quality' => 65, 'min_saving_percent' => 10],
+        ]], $this->kit->sandbox->lastInput());
+        $this->assertSame(['convert', '--threads', '3'], $this->kit->sandbox->lastArgs());
         if (is_executable('/usr/bin/nice') || is_executable('/bin/nice')) {
             $this->assertSame(19, $this->kit->sandbox->lastNice());
         }
     }
 
-    public function testAWrittenCopyMakesTheRowDoneWithTheOriginalAsItWas(): void
+    public function testWhatGetsNoCopyGetsAMarkerWithTheTimeOfItsOriginal(): void
     {
-        $row = $this->kit->picture('catalog/product/a/b/ab.jpg', 'webp', ['tries' => 1, 'reason' => 'decode',
-            'copy_stale_at' => 1_950_000]);
+        $jobs = $this->jobs('wysiwyg/notsmaller.png', 'wysiwyg/refuse-orientation.jpg', 'wysiwyg/fail.jpg',
+            'wysiwyg/vanish.jpg', 'wysiwyg/good.jpg');
+        $this->kit->writeCopy('wysiwyg/notsmaller.png', 'webp', 'the copy of an older original', Kit::MTIME - 9);
 
-        $counts = $this->kit->converter()->convert([$row]);
-
-        $this->assertFileExists($this->kit->copy('catalog/product/a/b/ab.jpg'));
-        $this->assertEquals([
-            'state' => 'done',
-            'reason' => null,
-            'tries' => 0,
-            'source_size' => 11,
-            'source_mtime' => 1_900_000,
-            'bytes_in' => 11,
-            'bytes_out' => 4,
-            'checked_at' => 2_000_000,
-            'copy_stale_at' => 0,
-        ], array_intersect_key($this->kit->table->row('catalog/product/a/b/ab.jpg'), array_flip(['state', 'reason',
-            'tries', 'source_size', 'source_mtime', 'bytes_in', 'bytes_out', 'checked_at', 'copy_stale_at'])));
-        $this->assertSame(
-            ['status' => 'ok', 'done' => 1, 'skipped' => 0, 'failed' => 0, 'missing' => 0, 'bytes_in' => 11, 'bytes_out' => 4],
-            array_diff_key($counts, ['seconds' => 0])
-        );
-    }
-
-    public function testACopyThatIsNotSmallerEnoughIsSkippedUntilTheOriginalChanges(): void
-    {
-        $row = $this->kit->picture('wysiwyg/notsmaller.jpg');
-
-        $counts = $this->kit->converter()->convert([$row]);
-
-        $after = $this->kit->table->row('wysiwyg/notsmaller.jpg');
-        $this->assertSame(['skipped', 'not_smaller', 11, 11], [$after['state'], $after['reason'], $after['bytes_in'], $after['bytes_out']]);
-        $this->assertSame([11, 1_900_000, 0], [$after['source_size'], $after['source_mtime'], $after['copy_stale_at']]);
-        $this->assertFileDoesNotExist($this->kit->copy('wysiwyg/notsmaller.jpg'));
-        $this->assertSame(1, $counts['skipped']);
-    }
-
-    public function testAnOlderCopyOfASkippedPictureStaysOnDiskMarkedAsNoLongerNamed(): void
-    {
-        $row = $this->kit->picture('wysiwyg/notsmaller.jpg', 'webp', ['copy_stale_at' => 1_950_000]);
-        $this->kit->writeCopy('wysiwyg/notsmaller.jpg');
-        $unmarked = $this->kit->picture('wysiwyg/notsmaller2.jpg');
-        $this->kit->writeCopy('wysiwyg/notsmaller2.jpg');
-
-        $this->kit->converter()->convert([$row, $unmarked]);
-
-        $this->assertSame('an older copy', file_get_contents($this->kit->copy('wysiwyg/notsmaller.jpg')));
-        $this->assertSame(1_950_000, $this->kit->table->row('wysiwyg/notsmaller.jpg')['copy_stale_at']);
-        $this->assertSame(2_000_000, $this->kit->table->row('wysiwyg/notsmaller2.jpg')['copy_stale_at'], 'a file nobody knew of');
-    }
-
-    public function testARefusalThatOnlyAnotherOriginalCanChangeIsSkippedWithItsReason(): void
-    {
-        foreach (['colour_profile', 'animated', 'orientation', 'already_modern_format', 'palette', 'source_too_large'] as $reason) {
-            $row = $this->kit->picture('wysiwyg/refuse-' . $reason . '.png');
-
-            $this->kit->converter()->convert([$row]);
-
-            $after = $this->kit->table->row('wysiwyg/refuse-' . $reason . '.png');
-            $this->assertSame(['skipped', $reason, 0], [$after['state'], $after['reason'], $after['tries']], $reason);
-        }
-    }
-
-    public function testARefusalOfTheJobItselfCountsAsAFailedTry(): void
-    {
-        foreach (['quality_out_of_range', 'unsupported_target_format', 'path_not_absolute', 'unknown_field:colour'] as $reason) {
-            $row = $this->kit->picture('wysiwyg/refuse-' . $reason . '.png');
-
-            $this->kit->converter()->convert([$row]);
-
-            $after = $this->kit->table->row('wysiwyg/refuse-' . $reason . '.png');
-            $this->assertSame(['new', $reason, 1], [$after['state'], $after['reason'], $after['tries']], $reason);
-        }
-    }
-
-    public function testAFailureIsTriedThreeTimesAndThenLeftAlone(): void
-    {
-        $this->kit->picture('wysiwyg/fail.jpg');
-        $converter = $this->kit->converter();
-
-        foreach ([['new', 1], ['new', 2], ['failed', 3]] as [$state, $tries]) {
-            $counts = $converter->convert([$this->kit->table->row('wysiwyg/fail.jpg')]);
-
-            $after = $this->kit->table->row('wysiwyg/fail.jpg');
-            $this->assertSame([$state, $tries, 'decode'], [$after['state'], $after['tries'], $after['reason']]);
-            $this->assertSame(1, $counts['failed']);
-        }
-        $this->assertSame([11, 1_900_000], [$after['source_size'], $after['source_mtime']]);
-    }
-
-    public function testACopyTheProgramReportsButDidNotWriteIsAFailure(): void
-    {
-        $this->kit->converter()->convert([$this->kit->picture('wysiwyg/vanish.jpg')]);
-
-        $after = $this->kit->table->row('wysiwyg/vanish.jpg');
-        $this->assertSame(['new', 1, 'copy_missing'], [$after['state'], $after['tries'], $after['reason']]);
-    }
-
-    public function testEachRowOfAListGetsItsOwnResult(): void
-    {
-        $rows = [
-            $this->kit->picture('wysiwyg/a.jpg'),
-            $this->kit->picture('wysiwyg/notsmaller.jpg'),
-            $this->kit->picture('wysiwyg/fail.jpg'),
-            $this->kit->picture('wysiwyg/refuse-animated.png'),
-            $this->kit->picture('wysiwyg/b.png'),
-        ];
-
-        $counts = $this->kit->converter()->convert($rows);
-
-        $this->assertSame(
-            ['done', 'skipped', 'new', 'skipped', 'done'],
-            array_values(array_map(static fn (array $row): string => $row['state'], $this->kit->table->rows))
-        );
-        $this->assertSame([2, 2, 1, 22, 8], [$counts['done'], $counts['skipped'], $counts['failed'], $counts['bytes_in'], $counts['bytes_out']]);
-        $this->assertSame(1, $this->kit->sandbox->binaryRuns(), 'one start of the program for the list');
-    }
-
-    public function testTheOriginalAsItIsNowIsWhatTheRowRecords(): void
-    {
-        $row = $this->kit->picture('wysiwyg/a.jpg');
-        $this->kit->sandbox->media('wysiwyg/a.jpg', 'a longer original', 1_990_000);
-
-        $this->kit->converter()->convert([$row]);
-
-        $after = $this->kit->table->row('wysiwyg/a.jpg');
-        $this->assertSame([17, 1_990_000, 17], [$after['source_size'], $after['source_mtime'], $after['bytes_in']]);
-    }
-
-    public function testAnOriginalThatIsGoneLeavesTheListUnlessACopyOfItIsOnDisk(): void
-    {
-        $never = $this->kit->picture('wysiwyg/never.jpg');
-        $had = $this->kit->picture('wysiwyg/had.jpg', 'webp', ['copy_stale_at' => 1_950_000]);
-        $kept = $this->kit->picture('wysiwyg/kept.jpg');
-        $this->kit->writeCopy('wysiwyg/had.jpg');
-        unlink($this->kit->sandbox->root . '/media/wysiwyg/never.jpg');
-        unlink($this->kit->sandbox->root . '/media/wysiwyg/had.jpg');
-
-        $counts = $this->kit->converter()->convert([$never, $had, $kept]);
-
-        $this->assertNull($this->kit->table->row('wysiwyg/never.jpg'));
-        $gone = $this->kit->table->row('wysiwyg/had.jpg');
-        $this->assertSame(['gone', 1_950_000, 2_000_000], [$gone['state'], $gone['copy_stale_at'], $gone['checked_at']]);
-        $this->assertFileExists($this->kit->copy('wysiwyg/had.jpg'), 'the copy is not removed here');
-        $this->assertSame('done', $this->kit->table->row('wysiwyg/kept.jpg')['state']);
-        $this->assertSame([2, 1], [$counts['missing'], $counts['done']]);
-        $this->assertCount(1, $this->kit->sandbox->lastInput()['jobs']);
-    }
-
-    public function testNothingToConvertStartsNoProgram(): void
-    {
-        $row = $this->kit->picture('wysiwyg/a.jpg');
-        unlink($this->kit->sandbox->root . '/media/wysiwyg/a.jpg');
-
-        $counts = $this->kit->converter()->convert([$row]);
+        $counts = $this->kit->converter()->convert($jobs);
 
         $this->assertSame('ok', $counts['status']);
-        $this->assertSame(0, $this->kit->sandbox->binaryRuns());
-        $this->assertSame('ok', $this->kit->converter()->convert([])['status']);
+        $this->assertSame([1, 2, 2], [$counts['done'], $counts['skipped'], $counts['failed']]);
+        $this->assertSame(['not_smaller' => 1, 'orientation' => 1, 'failed' => 1, 'copy_missing' => 1], $counts['reasons']);
+        foreach (['notsmaller.png', 'refuse-orientation.jpg', 'fail.jpg', 'vanish.jpg'] as $name) {
+            $this->assertSame('marker', $this->kit->state('wysiwyg/' . $name), $name);
+            $this->assertSame(Kit::MTIME, filemtime($this->kit->copy('wysiwyg/' . $name)), $name);
+            $this->assertFalse($this->kit->locator->offered('wysiwyg/' . $name, 'webp'), $name);
+        }
+        $this->assertSame('copy', $this->kit->state('wysiwyg/good.jpg'));
     }
 
-    public function testAProgramThatCannotBeStartedChangesNoRow(): void
+    public function testAnOriginalThatIsGoneOrLeadsOutOfTheMediaDirectoryLeavesNothing(): void
     {
-        $row = $this->kit->picture('wysiwyg/a.jpg');
+        file_put_contents($this->kit->sandbox->root . '/secret.jpg', 'outside');
+        mkdir($this->kit->sandbox->root . '/media/wysiwyg');
+        symlink($this->kit->sandbox->root . '/secret.jpg', $this->kit->sandbox->root . '/media/wysiwyg/link.jpg');
+
+        $counts = $this->kit->converter()->convert([['path' => 'wysiwyg/gone.jpg', 'format' => 'webp'],
+            ['path' => 'wysiwyg/link.jpg', 'format' => 'webp']]);
+
+        $this->assertSame('ok', $counts['status']);
+        $this->assertSame(2, $counts['missing']);
+        $this->assertSame(0, $this->kit->sandbox->binaryRuns());
+        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism');
+    }
+
+    public function testAProgramThatCannotBeUsedStopsTheWorkAndLeavesNothing(): void
+    {
+        $jobs = $this->jobs('wysiwyg/a.jpg');
         unlink($this->kit->binary->path());
 
-        $counts = $this->kit->converter()->convert([$row]);
+        $counts = $this->kit->converter()->convert($jobs);
 
         $this->assertSame('stopped', $counts['status']);
         $this->assertStringStartsWith('binary missing: ', $counts['reason']);
-        $this->assertSame($row, $this->kit->table->row('wysiwyg/a.jpg'));
+        $this->assertSame('none', $this->kit->state('wysiwyg/a.jpg'));
     }
 
-    public function testAProgramThatRefusesTheWholeListChangesNoRow(): void
+    public function testAJobListTheProgramRefusesStopsTheWork(): void
     {
-        $row = $this->kit->picture('wysiwyg/a.jpg');
         $this->kit->sandbox->binaryMode('exit2');
 
-        $counts = $this->kit->converter()->convert([$row]);
+        $counts = $this->kit->converter()->convert($this->jobs('wysiwyg/a.jpg'));
 
         $this->assertSame('stopped', $counts['status']);
-        $this->assertStringContainsString('job list unreadable', $counts['reason']);
-        $this->assertSame($row, $this->kit->table->row('wysiwyg/a.jpg'));
+        $this->assertStringStartsWith('the program refused the job list: ', $counts['reason']);
+        $this->assertSame('none', $this->kit->state('wysiwyg/a.jpg'));
     }
 
-    public function testAProgramThatDiesOrAnswersNonsenseCostsEveryRowOfTheListATry(): void
+    /**
+     * @return array<string, string> the stand-in's mode => what it does
+     */
+    private static function badEndings(): array
     {
-        foreach (['crash' => 'program_stopped', 'garbage' => 'answer_unreadable', 'short' => 'answer_unreadable',
-            'scalars' => 'answer_unreadable', 'noresults' => 'answer_unreadable', 'list' => 'answer_unreadable'] as $mode => $reason) {
-            $rows = [$this->kit->picture($mode . '/a.jpg'), $this->kit->picture($mode . '/b.jpg')];
+        return ['crash' => 'killed by a signal', 'garbage' => 'an answer that is no JSON',
+            'short' => 'one result too few', 'scalars' => 'results that are numbers',
+            'noresults' => 'results that are no list', 'list' => 'an answer that is a plain list'];
+    }
+
+    public function testABadEndingOnSeveralPicturesDecidesNothing(): void
+    {
+        foreach (array_keys(self::badEndings()) as $mode) {
             $this->kit->sandbox->binaryMode($mode);
 
-            $counts = $this->kit->converter()->convert($rows);
+            $counts = $this->kit->converter()->convert($this->jobs('wysiwyg/a.jpg', 'wysiwyg/b.jpg'));
 
-            foreach (['a.jpg', 'b.jpg'] as $name) {
-                $after = $this->kit->table->row($mode . '/' . $name);
-                $this->assertSame(['new', 1, $reason], [$after['state'], $after['tries'], $after['reason']], $mode);
-            }
-            $this->assertSame(['ok', 2], [$counts['status'], $counts['failed']], $mode);
+            $this->assertSame('retry', $counts['status'], $mode);
+            $this->assertSame([0, 0, 0], [$counts['done'], $counts['skipped'], $counts['failed']], $mode);
+            $this->assertNotSame('marker', $this->kit->state('wysiwyg/a.jpg'), $mode);
+            $this->assertNotSame('marker', $this->kit->state('wysiwyg/b.jpg'), $mode);
+            $this->assertSame([], glob($this->kit->sandbox->root . '/media/rustprism/wysiwyg/.*.tmp'), $mode);
         }
     }
 
-    public function testAProgramOverItsLimitIsStoppedAndCostsATry(): void
+    public function testAPictureTheProgramCannotGetThroughAloneGetsItsMarker(): void
     {
-        $row = $this->kit->picture('wysiwyg/a.jpg');
-        $this->kit->sandbox->binaryMode('hang');
+        $counts = $this->kit->converter()->convert($this->jobs('wysiwyg/poison.jpg'));
 
-        $start = microtime(true);
-        $this->kit->converter()->convert([$row], 0.3);
-
-        $this->assertLessThan(5.0, microtime(true) - $start);
-        $after = $this->kit->table->row('wysiwyg/a.jpg');
-        $this->assertSame(['new', 1, 'program_stopped'], [$after['state'], $after['tries'], $after['reason']]);
-        $this->assertSame([], glob(dirname($this->kit->copy('wysiwyg/a.jpg')) . '/.*.tmp'));
+        $this->assertSame('ok', $counts['status']);
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(['failed' => 1], $counts['reasons']);
+        $this->assertSame('marker', $this->kit->state('wysiwyg/poison.jpg'));
     }
 
-    public function testAFinishedCopyIsReplacedInOneStepAndNeverRemoved(): void
+    public function testAProgramStoppedAtItsLimitOnOnePictureLeavesAMarkerAndNoTemporaryFile(): void
     {
-        $row = $this->kit->picture('wysiwyg/a.jpg', 'webp', ['copy_stale_at' => 1_950_000]);
-        $copy = $this->kit->writeCopy('wysiwyg/a.jpg');
-        $inode = fileinode($copy);
+        $this->kit->sandbox->binaryMode('hang');
 
-        $this->kit->converter()->convert([$row]);
+        $counts = $this->kit->converter()->convert($this->jobs('wysiwyg/slow.jpg'), 0.5);
 
-        clearstatcache();
-        $this->assertSame('copy', file_get_contents($copy));
-        $this->assertNotSame($inode, fileinode($copy), 'a new file took the name; the old one was not written into');
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame('marker', $this->kit->state('wysiwyg/slow.jpg'));
+        $this->assertSame([], glob($this->kit->sandbox->root . '/media/rustprism/wysiwyg/.*.tmp'));
+    }
 
-        $failing = $this->kit->picture('wysiwyg/fail.jpg', 'webp', ['copy_stale_at' => 1_950_000, 'tries' => 2]);
-        $this->kit->writeCopy('wysiwyg/fail.jpg');
-        $this->kit->converter()->convert([$failing]);
-        $this->assertSame('an older copy', file_get_contents($this->kit->copy('wysiwyg/fail.jpg')));
-        $this->assertSame(['failed', 1_950_000], [
-            $this->kit->table->row('wysiwyg/fail.jpg')['state'],
-            $this->kit->table->row('wysiwyg/fail.jpg')['copy_stale_at'],
-        ]);
+    public function testACopyFolderThatCannotBeMadeFailsThatPictureOnly(): void
+    {
+        $jobs = $this->jobs('blocked/a.jpg', 'wysiwyg/b.jpg');
+        $this->kit->sandbox->media('rustprism/blocked', 'a file where the folder should be');
+
+        $counts = $this->kit->converter()->convert($jobs);
+
+        $this->assertSame('ok', $counts['status']);
+        $this->assertSame([1, 1], [$counts['done'], $counts['failed']]);
+        $this->assertSame(['copy_folder' => 1], $counts['reasons']);
+        $this->assertSame('copy', $this->kit->state('wysiwyg/b.jpg'));
     }
 }

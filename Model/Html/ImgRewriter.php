@@ -3,43 +3,48 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Model\Html;
 
-use Psr\Log\LoggerInterface;
-use Storeframe\Rustprism\Api\WorkListInterface;
 use Storeframe\Rustprism\Model\Copy\Locator;
 use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
- * Offers the finished copies of a page's pictures to the browsers that read them.
+ * Offers the copies of a page's pictures to the browsers that read them.
  *
- * An `<img>` whose picture has a finished copy becomes
+ * An `<img>` whose picture has a good copy becomes
  * `<picture data-rustprism><source type="image/…" srcset="…copy…"><img …></picture>`: one source per
- * format that is finished, the smaller format first, and the `<img>` itself byte for byte as it was.
+ * format that has a copy, the smaller format first, and the `<img>` itself byte for byte as it was.
  * A browser that cannot show a format takes the next source or the `<img>`. An `<img>` with a `srcset`
- * gets a source only for a format in which every picture of that `srcset` is finished; the source
+ * gets a source only for a format in which every picture of that `srcset` has a copy; the source
  * then lists the copies with the same descriptors and the same `sizes`. Nothing else is added, and no
  * byte outside the wrapped tags changes.
  *
  * Left exactly as they are: an `<img>` inside any `<picture>` (which also makes a second pass change
- * nothing), inside a script, template, noscript, textarea or comment (Model/Html/TagScanner), with one of
- * the attributes that say a script sets its picture or that opt it out, without a `src` that is a
- * plain URL of a media picture (a query string, another host, a data URI, a folder that gets no
- * copies), named by an image preload of the page, written in a way that leaves any doubt, and every
- * picture whose copy is not finished.
+ * nothing), inside a script, template, noscript, textarea or comment (Model/Html/TagScanner), inside
+ * an element whose content a page script replaces or that opts out, with one of the attributes that
+ * say a script sets its picture or that opt it out, without a `src` that is a plain URL of a media
+ * picture (a query string, another host, a data URI, a folder that gets no copies), named by an image
+ * preload of the page, written in a way that leaves any doubt, and every picture without a good copy.
  *
- * The work list is read once for the whole page, and no file is looked at. Pictures the list does not
- * know can be added to it, a limited number per page, in one statement that can never fail the page.
+ * Whether a copy is good is read from the files (Model/Copy/Locator): one look per copy and one per
+ * original, remembered for the request.
  */
 class ImgRewriter
 {
     /** The attribute that marks a picture element as made here. */
     public const MARKER = 'data-rustprism';
 
+    /** The attribute that opts out an `<img>`, or every `<img>` inside the element that carries it. */
+    public const OPT_OUT = 'data-rustprism-skip';
+
     /** An `<img>` with one of these is set by a script, or opted out. */
     public const SKIP_ATTRIBUTES = ['data-src', 'data-srcset', 'data-lazy', 'data-bind', ':src', 'x-bind:src',
-        'data-rustprism-skip'];
+        self::OPT_OUT];
 
-    /** Pictures one page may add to the work list. */
-    public const QUEUE_PER_PAGE = 50;
+    /**
+     * An element with one of these is a container whose pictures are left alone: the roles of the
+     * core gallery widget, whose script builds the gallery from its own data and loads the original
+     * (a wrapped placeholder would make the browser load a copy and the original), and the opt-out.
+     */
+    public const CONTAINER_ATTRIBUTES = ['data-gallery-role', self::OPT_OUT];
 
     private const SPACE = " \t\n\r\f";
 
@@ -51,37 +56,31 @@ class ImgRewriter
     /**
      * @param TagScanner $scanner
      * @param Locator $locator
-     * @param WorkListInterface $workList
      * @param Settings $settings
-     * @param LoggerInterface $logger
      */
     public function __construct(
         private readonly TagScanner $scanner,
         private readonly Locator $locator,
-        private readonly WorkListInterface $workList,
-        private readonly Settings $settings,
-        private readonly LoggerInterface $logger
+        private readonly Settings $settings
     ) {
     }
 
     /**
-     * The page with its finished copies offered.
+     * The page with the copies of its pictures offered.
      *
      * @param string $html a whole HTML document
-     * @param bool $queue whether pictures the work list does not know are added to it
      * @return string
      */
-    public function rewrite(string $html, bool $queue = false): string
+    public function rewrite(string $html): string
     {
         $this->decisions = [];
         $formats = $this->settings->formats();
         if ($formats === []) {
             return $html;
         }
-        $tags = $this->scanner->scan($html, ['img', 'link']);
+        $tags = $this->scanner->scan($html, ['img', 'link'], self::CONTAINER_ATTRIBUTES);
         $preloaded = $this->preloaded($tags);
         $candidates = [];
-        $paths = [];
         foreach ($tags as $tag) {
             if ($tag['name'] !== 'img') {
                 continue;
@@ -92,24 +91,12 @@ class ImgRewriter
                 continue;
             }
             $candidates[] = $picture + ['start' => $tag['start'], 'end' => $tag['end']];
-            foreach ($picture['needs'] as $path) {
-                $paths[$path] = true;
-            }
-        }
-        if ($candidates === []) {
-            return $html;
-        }
-        $paths = array_map('strval', array_keys($paths));
-        $states = $this->workList->states($paths, $formats);
-        if ($queue) {
-            $this->queue($paths, $states, $formats);
         }
         $pieces = [];
         $from = 0;
         foreach ($candidates as $picture) {
-            $sources = $this->sources($picture, $states, $formats);
-            $this->decisions[] = ['start' => $picture['start'],
-                'decision' => $sources === '' ? 'not-finished' : 'offered'];
+            $sources = $this->sources($picture, $formats);
+            $this->decisions[] = ['start' => $picture['start'], 'decision' => $sources === '' ? 'no-copy' : 'offered'];
             if ($sources === '') {
                 continue;
             }
@@ -128,7 +115,7 @@ class ImgRewriter
 
     /**
      * What was decided for every `<img>` of the last page, by the offset of the tag: `offered`,
-     * `not-finished`, or why the tag was left alone.
+     * `no-copy`, or why the tag was left alone.
      *
      * @return list<array{start:int, decision:string}>
      */
@@ -178,12 +165,15 @@ class ImgRewriter
      *
      * @param array<string,mixed> $tag
      * @param array<string,true> $preloaded
-     * @return array{src:array, srcset:list<array{0:array, 1:string}>|null, sizes:string, needs:list<string>}|string
+     * @return array{src:array, srcset:list<array{0:array, 1:string}>|null, sizes:string}|string
      */
     private function picture(array $tag, array $preloaded): array|string
     {
         if ($tag['inPicture']) {
             return 'in-picture';
+        }
+        if ($tag['inContainer']) {
+            return 'in-container';
         }
         if ($tag['doubtful']) {
             return 'doubtful';
@@ -225,22 +215,19 @@ class ImgRewriter
                 return 'preloaded';
             }
         }
-        return ['src' => $src, 'srcset' => $srcset, 'sizes' => $sizes,
-            'needs' => array_values(array_unique(array_map(static fn (array $s): string => $s[0]['path'], $shown)))];
+        return ['src' => $src, 'srcset' => $srcset, 'sizes' => $sizes];
     }
 
     /**
-     * The `<source>` elements for a picture: one per format that is finished for everything it shows.
+     * The `<source>` elements for a picture: one per format that has a copy of everything it shows.
      *
      * @param array<string,mixed> $picture
-     * @param array<string,array<string,string>> $states
      * @param list<string> $formats
      * @return string
      */
-    private function sources(array $picture, array $states, array $formats): string
+    private function sources(array $picture, array $formats): string
     {
-        $done = static fn (array $located, string $format): bool
-            => ($states[$located['path']][$format] ?? null) === WorkListInterface::STATE_DONE;
+        $done = fn (array $located, string $format): bool => $this->locator->offered($located['path'], $format);
         $sources = '';
         foreach ($formats as $format) {
             if ($picture['srcset'] === null) {
@@ -267,36 +254,5 @@ class ImgRewriter
                 . ($picture['sizes'] === '' ? '' : ' sizes="' . $picture['sizes'] . '"') . '>';
         }
         return $sources;
-    }
-
-    /**
-     * Adds pictures the work list does not know in every format; whatever goes wrong, the page goes on.
-     *
-     * @param list<string> $paths
-     * @param array<string,array<string,string>> $states
-     * @param list<string> $formats
-     * @return void
-     */
-    private function queue(array $paths, array $states, array $formats): void
-    {
-        $unknown = [];
-        foreach ($paths as $path) {
-            if (count($states[$path] ?? []) < count($formats)) {
-                $unknown[] = $path;
-                if (count($unknown) >= self::QUEUE_PER_PAGE) {
-                    break;
-                }
-            }
-        }
-        if ($unknown === []) {
-            return;
-        }
-        try {
-            $this->workList->add($unknown, $formats);
-        } catch (\Throwable $e) {
-            $this->logger->warning(
-                'Rustprism: pictures of a page could not be added to the work list: ' . $e->getMessage()
-            );
-        }
     }
 }

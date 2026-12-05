@@ -12,14 +12,11 @@ use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Readiness;
 
 /**
- * Offers finished copies in storefront pages, after a page is rendered and before the page cache keeps it.
+ * Offers copies in storefront pages, after a page is rendered and before the page cache keeps it.
  *
  * It acts only on a whole HTML document of the storefront, only while the setting is on for the store,
  * and only while media files are plain local files. Whatever goes wrong, the page goes out as it was
  * rendered, and the reason is logged once per request.
- *
- * Pictures a page shows are added to the work list only for a page that the page cache may keep for
- * everybody (its `Cache-Control` says `public`), so pages of one visitor add nothing.
  */
 class RewritePictures
 {
@@ -66,7 +63,7 @@ class RewritePictures
                 || $this->readiness->storageProblem() !== null) {
                 return $result;
             }
-            $rewritten = $this->rewriter->rewrite($body, $this->mayQueue($httpResponse));
+            $rewritten = $this->rewriter->rewrite($body);
             if ($rewritten !== $body) {
                 $httpResponse->setContent($rewritten);
             }
@@ -77,21 +74,5 @@ class RewritePictures
             }
         }
         return $result;
-    }
-
-    /**
-     * Whether the pictures of this page may be added to the work list.
-     *
-     * @param Response $response
-     * @return bool
-     */
-    private function mayQueue(Response $response): bool
-    {
-        if (!$this->settings->enabled() || !$this->settings->queueFromPages()) {
-            return false;
-        }
-        $cacheControl = $response->getHeader('Cache-Control');
-        return $cacheControl
-            && preg_match('/(?:^|[\s,])public(?:$|[\s,])/i', (string) $cacheControl->getFieldValue()) === 1;
     }
 }

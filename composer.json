@@ -1,15 +1,13 @@
 {
     "name": "storeframe/module-rustprism",
-    "description": "Resized product pictures for Magento 2 / Mage-OS drawn by a small Rust program on all cores, with the framework's own image code as the fallback for every picture, and AVIF and WebP copies of media pictures offered in storefront pages with the original as the fallback.",
+    "description": "Smaller AVIF and WebP copies of media pictures for Magento 2 / Mage-OS, made by a small Rust program in a background job, and storefront pages that offer them with the original as the fallback.",
     "type": "magento2-module",
     "license": "OSL-3.0",
     "require": {
         "php": "~8.1.0||~8.2.0||~8.3.0||~8.4.0||~8.5.0",
         "magento/framework": "^103.0.8",
-        "magento/module-catalog": "^104.0.8",
         "magento/module-config": "^101.2.8",
         "magento/module-cron": "^100.4.8",
-        "magento/module-media-storage": "^100.4.7",
         "magento/module-store": "^101.1.8",
         "magento/module-theme": "^101.1.8"
     },
@@ -23,8 +21,7 @@
     },
     "archive": {
         "exclude": [
-            "/rust",
-            "/Test/golden"
+            "/rust"
         ]
     }
 }

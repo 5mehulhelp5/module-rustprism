@@ -6,12 +6,11 @@ namespace Storeframe\Rustprism\Test\Unit\Model\Copy;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
-use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
 /**
- * From a picture's URL to its media path, its file and the path and URL of its copy.
+ * From a picture's URL to its media path, its file, and the path, URL and state of its copy.
  */
 class LocatorTest extends TestCase
 {
@@ -30,9 +29,9 @@ class LocatorTest extends TestCase
         $this->sandbox->remove();
     }
 
-    private function locator(?StoreManagerInterface $stores = null, array $settings = []): Locator
+    private function locator(?StoreManagerInterface $stores = null): Locator
     {
-        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings($settings));
+        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem());
     }
 
     /**
@@ -85,8 +84,9 @@ class LocatorTest extends TestCase
             'space' => ['/media/wysiwyg/my banner.jpg', null, null],
             'quote' => ['/media/wysiwyg/x".jpg', null, null],
             'the media folder itself' => ['/media/', null, null],
-            'outside the roots' => ['/media/logo/stores/1/logo.png', null, null],
-            'a root as a name only' => ['/media/wysiwygs/x.jpg', null, null],
+            'any media folder' => ['/media/logo/stores/1/logo.png', 'logo/stores/1/logo.png',
+                '/media/rustprism/logo/stores/1/logo.png.webp'],
+            'a folder that is not public' => ['/media/customer/a/x.jpg', null, null],
             'the copy folder' => ['/media/rustprism/wysiwyg/x.jpg', null, null],
             'a temporary folder' => ['/media/catalog/product/tmp/x.jpg', null, null],
             'not a picture the program reads' => ['/media/wysiwyg/x.gif', null, null],
@@ -153,46 +153,42 @@ class LocatorTest extends TestCase
         $this->assertNull($locator->fromUrl('/media/wysiwyg/x.jpg'));
     }
 
-    public function testTheRootsAreASetting(): void
-    {
-        $locator = $this->locator(null, [Settings::XML_PATH_ROOTS => 'logo']);
-
-        $this->assertSame('logo/stores/1/logo.png', $locator->fromUrl('/media/logo/stores/1/logo.png')['path']);
-        $this->assertNull($locator->fromUrl('/media/wysiwyg/x.jpg'));
-        $this->assertNull($this->locator(null, [Settings::XML_PATH_ROOTS => ''])->fromUrl('/media/wysiwyg/x.jpg'));
-    }
-
     /**
-     * @return array<string, array{string, bool, bool}> path, eligible under the roots, eligible when named by hand
+     * @return array<string, array{string, bool}> path, whether it gets copies
      */
     public static function paths(): array
     {
         return [
-            'product picture' => ['catalog/product/a/b/ab.jpg', true, true],
-            'category picture' => ['catalog/category/c.png', true, true],
-            'outside the roots' => ['logo/x.png', false, true],
-            'copy folder' => ['rustprism/wysiwyg/x.jpg', false, false],
-            'tmp' => ['tmp/catalog/product/x.jpg', false, false],
-            'tmp below' => ['catalog/tmp/category/x.jpg', false, false],
-            'captcha' => ['captcha/base/x.png', false, false],
-            'import' => ['import/x.jpg', false, false],
-            'customer' => ['customer/a/b/x.jpg', false, false],
-            'customer addresses' => ['customer_address/a/b/x.jpg', false, false],
-            'downloadable' => ['downloadable/files/x.jpg', false, false],
-            'not a picture' => ['wysiwyg/x.pdf', false, false],
-            'traversal' => ['wysiwyg/../x.jpg', false, false],
-            'absolute' => ['/wysiwyg/x.jpg', false, false],
-            'empty' => ['', false, false],
-            'too long' => ['wysiwyg/' . str_repeat('a', 1020) . '.jpg', false, false],
+            'product picture' => ['catalog/product/a/b/ab.jpg', true],
+            'resized picture' => ['catalog/product/cache/0f3c/a/b/ab.jpg', true],
+            'category picture' => ['catalog/category/c.png', true],
+            'content picture' => ['wysiwyg/x.JPEG', true],
+            'any other folder' => ['logo/x.png', true],
+            'directly in the media directory' => ['x.png', true],
+            'copy folder' => ['rustprism/wysiwyg/x.jpg', false],
+            'tmp' => ['tmp/catalog/product/x.jpg', false],
+            'tmp below' => ['catalog/tmp/category/x.jpg', false],
+            'captcha' => ['captcha/base/x.png', false],
+            'import' => ['import/x.jpg', false],
+            'import and export' => ['importexport/x.jpg', false],
+            'customer' => ['customer/a/b/x.jpg', false],
+            'customer addresses' => ['customer_address/a/b/x.jpg', false],
+            'custom options' => ['custom_options/quote/a/b/x.jpg', false],
+            'downloadable' => ['downloadable/files/x.jpg', false],
+            'a folder that only starts like one of them' => ['customers/x.jpg', true],
+            'not a picture' => ['wysiwyg/x.pdf', false],
+            'traversal' => ['wysiwyg/../x.jpg', false],
+            'absolute' => ['/wysiwyg/x.jpg', false],
+            'empty' => ['', false],
+            'too long' => ['wysiwyg/' . str_repeat('a', 1020) . '.jpg', false],
         ];
     }
 
     public function testWhichPathsGetCopies(): void
     {
         $locator = $this->locator();
-        foreach (self::paths() as $case => [$path, $underRoots, $byHand]) {
-            $this->assertSame($underRoots, $locator->eligible($path), $case);
-            $this->assertSame($byHand, $locator->eligible($path, false), $case . ', named by hand');
+        foreach (self::paths() as $case => [$path, $eligible]) {
+            $this->assertSame($eligible, $locator->eligible($path), $case);
         }
     }
 
@@ -203,9 +199,83 @@ class LocatorTest extends TestCase
         $this->assertSame('rustprism/catalog/product/a/b/ab.jpg.avif', $locator->copyPath('catalog/product/a/b/ab.jpg', 'avif'));
         $this->assertSame('rustprism/catalog/product/a/b/ab.png.avif', $locator->copyPath('catalog/product/a/b/ab.png', 'avif'));
         $this->assertSame(
-            $this->sandbox->root . '/media/rustprism/wysiwyg/x.jpg.webp',
-            $locator->copyFile('wysiwyg/x.jpg', 'webp')
+            $this->sandbox->root . '/media/rustprism/wysiwyg/deep/x.jpg.webp',
+            $locator->prepare('wysiwyg/deep/x.jpg', 'webp')
         );
+        $this->assertDirectoryExists($this->sandbox->root . '/media/rustprism/wysiwyg/deep', 'the folder is made');
+    }
+
+    public function testACopyIsOfferedWhileItHasContentAndIsNotOlderThanItsOriginal(): void
+    {
+        $this->sandbox->media('wysiwyg/same.jpg', 'original', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/same.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('wysiwyg/newer-copy.jpg', 'original', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/newer-copy.jpg.webp', 'copy', 1001);
+        $this->sandbox->media('wysiwyg/replaced.jpg', 'original', 1001);
+        $this->sandbox->media('rustprism/wysiwyg/replaced.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('wysiwyg/marker.jpg', 'original', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/marker.jpg.webp', '', 1000);
+        $this->sandbox->media('wysiwyg/none.jpg', 'original', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/orphan.jpg.webp', 'copy', 1000);
+        mkdir($this->sandbox->root . '/media/rustprism/wysiwyg/folder.jpg.webp');
+        $this->sandbox->media('wysiwyg/folder.jpg', 'original', 1000);
+        $locator = $this->locator();
+
+        $this->assertTrue($locator->offered('wysiwyg/same.jpg', 'webp'));
+        $this->assertTrue($locator->offered('wysiwyg/newer-copy.jpg', 'webp'));
+        $this->assertFalse($locator->offered('wysiwyg/replaced.jpg', 'webp'), 'older than the original');
+        $this->assertFalse($locator->offered('wysiwyg/marker.jpg', 'webp'), 'an empty file is a marker');
+        $this->assertFalse($locator->offered('wysiwyg/none.jpg', 'webp'));
+        $this->assertFalse($locator->offered('wysiwyg/orphan.jpg', 'webp'), 'the original is gone');
+        $this->assertFalse($locator->offered('wysiwyg/folder.jpg', 'webp'), 'a folder is no copy');
+        $this->assertFalse($locator->offered('wysiwyg/same.jpg', 'avif'), 'each format has its own copy');
+    }
+
+    public function testWhatAPageSawIsRememberedForTheRequestOnly(): void
+    {
+        $this->sandbox->media('wysiwyg/x.jpg', 'original', 1000);
+        $copy = $this->sandbox->media('rustprism/wysiwyg/x.jpg.webp', 'copy', 1000);
+        $locator = $this->locator();
+
+        $this->assertTrue($locator->offered('wysiwyg/x.jpg', 'webp'));
+        unlink($copy);
+        $this->assertTrue($locator->offered('wysiwyg/x.jpg', 'webp'), 'no second look in the same request');
+        $locator->_resetState();
+        $this->assertFalse($locator->offered('wysiwyg/x.jpg', 'webp'));
+    }
+
+    public function testTheStateOfACopyIsReadFromItsFile(): void
+    {
+        $this->sandbox->media('rustprism/wysiwyg/a.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('rustprism/wysiwyg/b.jpg.webp', '', 1000);
+        $locator = $this->locator();
+
+        $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 1000));
+        $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 999));
+        $this->assertNull($locator->copyState('wysiwyg/a.jpg', 'webp', 1001), 'the original is newer');
+        $this->assertSame(['kind' => 'marker', 'size' => 0], $locator->copyState('wysiwyg/b.jpg', 'webp', 1000));
+        $this->assertNull($locator->copyState('wysiwyg/b.jpg', 'webp', 1001), 'a marker is tried again for a newer original');
+        $this->assertNull($locator->copyState('wysiwyg/c.jpg', 'webp', 1000));
+    }
+
+    public function testAWrittenCopyGetsTheTimeOfItsOriginalAndAMarkerIsAnEmptyFileWithThatTime(): void
+    {
+        $locator = $this->locator();
+        $copy = $this->sandbox->media('rustprism/wysiwyg/a.jpg.webp', 'copy');
+
+        $this->assertTrue($locator->seal('wysiwyg/a.jpg', 'webp', 1234));
+        clearstatcache();
+        $this->assertSame(1234, filemtime($copy));
+        $this->assertSame('copy', file_get_contents($copy));
+        $this->assertFalse($locator->seal('wysiwyg/missing.jpg', 'webp', 1234));
+
+        $locator->mark('wysiwyg/a.jpg', 'webp', 2345);
+        $locator->mark('wysiwyg/new/b.png', 'avif', 2345);
+        clearstatcache();
+        $this->assertSame(0, filesize($copy), 'a copy that was there is emptied');
+        $this->assertSame(2345, filemtime($copy));
+        $this->assertSame(0, filesize($this->sandbox->root . '/media/rustprism/wysiwyg/new/b.png.avif'));
+        $this->assertFalse($locator->seal('wysiwyg/a.jpg', 'webp', 3456), 'a marker is no copy');
     }
 
     public function testTheOriginalIsARegularFileInsideTheMediaDirectory(): void
@@ -244,21 +314,5 @@ class LocatorTest extends TestCase
         $this->sandbox->media('wysiwyg/x.jpg', 'abc');
 
         $this->assertSame(3, $this->locator()->source('wysiwyg/x.jpg')['size']);
-    }
-
-    public function testTheFolderOfACopyIsMadeAndACopyIsRemoved(): void
-    {
-        $locator = $this->locator();
-
-        $locator->prepare('wysiwyg/deep/x.jpg');
-        $this->assertDirectoryExists($this->sandbox->root . '/media/rustprism/wysiwyg/deep');
-
-        file_put_contents($locator->copyFile('wysiwyg/deep/x.jpg', 'webp'), 'copy');
-        $this->assertTrue($locator->hasCopy('wysiwyg/deep/x.jpg', 'webp'));
-        $locator->removeCopy('wysiwyg/deep/x.jpg', 'webp');
-        $this->assertFileDoesNotExist($this->sandbox->root . '/media/rustprism/wysiwyg/deep/x.jpg.webp');
-        $this->assertFalse($locator->hasCopy('wysiwyg/deep/x.jpg', 'webp'));
-        $locator->removeCopy('wysiwyg/deep/x.jpg', 'webp');
-        $this->assertDirectoryExists($this->sandbox->root . '/media/rustprism/wysiwyg/deep', 'nothing else is touched');
     }
 }

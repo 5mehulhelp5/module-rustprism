@@ -1,0 +1,273 @@
+<?php
+declare(strict_types=1);
+
+namespace Storeframe\Rustprism\Model\Copy;
+
+use Magento\Framework\App\Filesystem\DirectoryList;
+use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\Directory\WriteInterface;
+
+/**
+ * Walks the media directory: the pictures that get copies, and the copy folder for what is left of
+ * originals that are gone.
+ *
+ * Folders are read one at a time, in the order of their names, so the memory in use does not grow
+ * with the number of pictures and a walk can go on after any picture it stopped at. Each entry is
+ * looked at once (one `stat`). The copy folder, Magento's temporary and import folders and the
+ * folders the web server does not hand out are never entered (Model/Copy/Locator), and neither is a
+ * folder that is a link: its pictures are found where they really are, and a link that leads back up
+ * never ends.
+ */
+class Walker
+{
+    /** Folders below this depth are not entered. */
+    private const MAX_DEPTH = 32;
+
+    /** Seconds after which a temporary file of the program in the copy folder is a leftover. */
+    private const LEFTOVER_AFTER = 3600;
+
+    private const TYPE_MASK = 0170000;
+    private const TYPE_FOLDER = 0040000;
+    private const TYPE_FILE = 0100000;
+
+    /**
+     * @param Filesystem $filesystem
+     * @param Locator $locator
+     */
+    public function __construct(
+        private readonly Filesystem $filesystem,
+        private readonly Locator $locator
+    ) {
+    }
+
+    /**
+     * The pictures that get copies, in the order of the walk: media-relative path => size and
+     * modification time.
+     *
+     * @param string|null $start a media-relative folder or file; null for the whole media directory
+     * @param string|null $after a walk of the whole directory goes on behind this path (the last one of
+     *     an earlier walk)
+     * @return \Generator<string, array{size:int, mtime:int}>
+     */
+    public function pictures(?string $start = null, ?string $after = null): \Generator
+    {
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+        $start = $start === null ? '' : trim($start, '/');
+        $root = $this->root($media);
+        if ($start !== '') {
+            if (!$this->locator->plain($start) || $this->locator->excluded($start)) {
+                return;
+            }
+            $file = $this->locator->eligible($start) ? $this->locator->stat($start) : null;
+            if ($file !== null) {
+                yield $start => $file;
+                return;
+            }
+            if ($media->getDriver()->getRealPath($root . '/' . $start) !== $root . '/' . $start) {
+                return;
+            }
+            $after = null;
+        }
+        $trail = $after === null || $after === '' ? null : explode('/', $after);
+        yield from $this->walk($media, $root, $start, $trail, 0);
+    }
+
+    /**
+     * The pictures of a folder and of the folders below it.
+     *
+     * @param WriteInterface $media
+     * @param string $root the real path of the media directory
+     * @param string $folder media-relative; '' for the media directory itself
+     * @param list<string>|null $trail the segments of the path the walk goes on behind, from this folder
+     *     on; null when everything here comes after it
+     * @param int $depth
+     * @return \Generator<string, array{size:int, mtime:int}>
+     */
+    private function walk(WriteInterface $media, string $root, string $folder, ?array $trail, int $depth): \Generator
+    {
+        $driver = $media->getDriver();
+        $prefix = $folder === '' ? '' : $folder . '/';
+        foreach ($this->entries($media, $folder) as $name) {
+            $behind = null;
+            if ($trail !== null) {
+                $order = strcmp($name, $trail[0]);
+                if ($order < 0 || ($order === 0 && count($trail) === 1)) {
+                    continue;
+                }
+                if ($order === 0) {
+                    $behind = array_slice($trail, 1);
+                } else {
+                    $trail = null;
+                }
+            }
+            $path = $prefix . $name;
+            if ($this->locator->excluded($path)) {
+                continue;
+            }
+            try {
+                $stat = $driver->stat($root . '/' . $path);
+            } catch (\Throwable $e) {
+                continue;
+            }
+            $type = (int) $stat['mode'] & self::TYPE_MASK;
+            if ($type === self::TYPE_FILE) {
+                if ($this->locator->eligible($path)) {
+                    yield $path => ['size' => (int) $stat['size'], 'mtime' => (int) $stat['mtime']];
+                }
+            } elseif ($type === self::TYPE_FOLDER && $depth < self::MAX_DEPTH
+                && $driver->getRealPath($root . '/' . $path) === $root . '/' . $path) {
+                yield from $this->walk($media, $root, $path, $behind, $depth + 1);
+            }
+        }
+    }
+
+    /**
+     * Removes from the copy folder what belongs to no original any more: copies and markers whose
+     * original is gone, the folders that are empty afterwards, and temporary files the program left
+     * more than an hour ago. Other files are left alone.
+     *
+     * @return int the files removed
+     */
+    public function clean(): int
+    {
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+        try {
+            if (!$media->isDirectory(Settings::COPY_FOLDER)) {
+                return 0;
+            }
+        } catch (\Throwable $e) {
+            return 0;
+        }
+        $removed = 0;
+        $this->cleanFolder($media, $this->root($media), Settings::COPY_FOLDER, 0, $removed);
+        return $removed;
+    }
+
+    /**
+     * Cleans one folder of the copy folder; true when nothing is left in it.
+     *
+     * @param WriteInterface $media
+     * @param string $root
+     * @param string $folder media-relative, inside the copy folder
+     * @param int $depth
+     * @param int $removed counted up
+     * @return bool
+     */
+    private function cleanFolder(WriteInterface $media, string $root, string $folder, int $depth, int &$removed): bool
+    {
+        $driver = $media->getDriver();
+        $left = 0;
+        foreach ($this->entries($media, $folder) as $name) {
+            $path = $folder . '/' . $name;
+            try {
+                $stat = $driver->stat($root . '/' . $path);
+                $type = (int) $stat['mode'] & self::TYPE_MASK;
+                if ($type === self::TYPE_FOLDER && $depth < self::MAX_DEPTH
+                    && $driver->getRealPath($root . '/' . $path) === $root . '/' . $path) {
+                    if ($this->cleanFolder($media, $root, $path, $depth + 1, $removed)) {
+                        $media->delete($path);
+                        continue;
+                    }
+                } elseif ($type === self::TYPE_FILE && $this->obsolete($path, $name, (int) $stat['mtime'])) {
+                    $media->delete($path);
+                    $removed++;
+                    continue;
+                }
+            } catch (\Throwable $e) {
+                // what cannot be looked at or removed stays where it is
+                $left++;
+                continue;
+            }
+            $left++;
+        }
+        return $left === 0;
+    }
+
+    /**
+     * Whether a file of the copy folder can go: a copy or marker without its original, or an old
+     * temporary file of the program.
+     *
+     * @param string $path media-relative path of the file
+     * @param string $name its name
+     * @param int $mtime
+     * @return bool
+     */
+    private function obsolete(string $path, string $name, int $mtime): bool
+    {
+        $dot = strrpos($path, '.');
+        if ($dot !== false && in_array(substr($path, $dot + 1), Settings::FORMATS, true)) {
+            $original = substr($path, strlen(Settings::COPY_FOLDER) + 1, $dot - strlen(Settings::COPY_FOLDER) - 1);
+            return $this->locator->stat($original) === null;
+        }
+        return preg_match('/^\..+\.\d+-\d+\.tmp$/', $name) === 1 && $mtime < time() - self::LEFTOVER_AFTER;
+    }
+
+    /**
+     * The pictures and their copies in numbers, from one walk.
+     *
+     * Per format: `copies` with the bytes of their originals and their own, `markers` (tried, no
+     * copy) and `waiting` (nothing yet, or older than the original).
+     *
+     * @param list<string> $formats
+     * @return array{pictures:int, bytes:int, formats:array<string, array{copies:int, bytes_in:int, bytes_out:int,
+     *     markers:int, waiting:int}>}
+     */
+    public function count(array $formats): array
+    {
+        $totals = ['pictures' => 0, 'bytes' => 0, 'formats' => []];
+        foreach ($formats as $format) {
+            $totals['formats'][$format] = ['copies' => 0, 'bytes_in' => 0, 'bytes_out' => 0, 'markers' => 0,
+                'waiting' => 0];
+        }
+        foreach ($this->pictures() as $path => $picture) {
+            $totals['pictures']++;
+            $totals['bytes'] += $picture['size'];
+            foreach ($formats as $format) {
+                $state = $this->locator->copyState($path, $format, $picture['mtime']);
+                if ($state === null) {
+                    $totals['formats'][$format]['waiting']++;
+                } elseif ($state['kind'] === 'marker') {
+                    $totals['formats'][$format]['markers']++;
+                } else {
+                    $totals['formats'][$format]['copies']++;
+                    $totals['formats'][$format]['bytes_in'] += $picture['size'];
+                    $totals['formats'][$format]['bytes_out'] += $state['size'];
+                }
+            }
+        }
+        return $totals;
+    }
+
+    /**
+     * The names in a folder, sorted; none when it cannot be read.
+     *
+     * @param WriteInterface $media
+     * @param string $folder
+     * @return list<string>
+     */
+    private function entries(WriteInterface $media, string $folder): array
+    {
+        try {
+            $paths = $media->getDriver()->readDirectory($media->getAbsolutePath($folder));
+        } catch (\Throwable $e) {
+            return [];
+        }
+        $names = [];
+        foreach ($paths as $path) {
+            $names[] = substr((string) $path, (int) strrpos((string) $path, '/') + 1);
+        }
+        sort($names, SORT_STRING);
+        return $names;
+    }
+
+    /**
+     * The real path of the media directory, without a slash at its end.
+     *
+     * @param WriteInterface $media
+     * @return string
+     */
+    private function root(WriteInterface $media): string
+    {
+        return rtrim((string) $media->getDriver()->getRealPath($media->getAbsolutePath()), '/');
+    }
+}

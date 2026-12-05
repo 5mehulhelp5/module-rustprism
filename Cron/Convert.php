@@ -4,28 +4,25 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Cron;
 
 use Psr\Log\LoggerInterface;
-use Storeframe\Rustprism\Model\Copy\Conditions;
 use Storeframe\Rustprism\Model\Copy\Run;
+use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
  * The background job that makes copies: every five minutes, in a cron group of its own that runs in a
  * separate process, for four minutes at most, so that one run has ended before the next begins.
  *
- * It uses half the processor cores unless a number is set, and the program runs at the lowest
- * priority (Model/Copy/Converter). While the setting is off the job does nothing.
+ * It uses half the processor cores, and the program runs at the lowest priority
+ * (Model/Copy/Converter). While the setting is off the job does nothing.
  */
 class Convert
 {
-    /** Seconds a run may work. */
-    public const BUDGET = 240.0;
-
     /**
-     * @param Conditions $conditions
+     * @param Settings $settings
      * @param Run $run
      * @param LoggerInterface $logger
      */
     public function __construct(
-        private readonly Conditions $conditions,
+        private readonly Settings $settings,
         private readonly Run $run,
         private readonly LoggerInterface $logger
     ) {
@@ -38,10 +35,14 @@ class Convert
      */
     public function execute(): void
     {
-        if (!$this->conditions->enabled()) {
+        if (!$this->settings->enabled()) {
             return;
         }
-        $result = $this->run->execute(self::BUDGET);
+        try {
+            $result = $this->run->execute(Settings::BUDGET);
+        } catch (\Throwable $e) {
+            $result = ['status' => 'stopped', 'reason' => $e->getMessage()];
+        }
         if (in_array($result['status'], ['not_ready', 'stopped'], true)) {
             $this->logger->warning('Rustprism: no copies were made: ' . ($result['reason'] ?? $result['status']));
         }

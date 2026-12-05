@@ -11,7 +11,8 @@ namespace Storeframe\Rustprism\Model\Html;
  * a quoted value, any letter case, a slash before the end. Tags that only look like tags are not
  * reported: the content of script, style, textarea, title, noscript, xmp, iframe, noembed and noframes
  * elements, comments, and everything inside a template. For every reported tag it says whether a
- * picture element is open around it.
+ * picture element is open around it, and whether an element that carries one of the attributes the
+ * caller names is (a container whose content is not the caller's to change).
  *
  * It never throws and never loops: every step moves forward, and input that ends in the middle of a
  * tag, a comment or one of those elements ends the scan there, as it ends the page for a browser. A
@@ -25,6 +26,11 @@ class TagScanner
     private const TEXT_ELEMENTS = ['script' => true, 'style' => true, 'textarea' => true, 'title' => true,
         'noscript' => true, 'xmp' => true, 'iframe' => true, 'noembed' => true, 'noframes' => true];
 
+    /** Elements that have no content and no end tag. */
+    private const VOID_ELEMENTS = ['area' => true, 'base' => true, 'br' => true, 'col' => true, 'embed' => true,
+        'hr' => true, 'img' => true, 'input' => true, 'link' => true, 'meta' => true, 'source' => true,
+        'track' => true, 'wbr' => true];
+
     /**
      * The start tags of the given names, in page order.
      *
@@ -32,14 +38,26 @@ class TagScanner
      * `attributes` holds every attribute by its lower-case name with its value as written (entities
      * are not decoded; an attribute without a value has ''); of a name written twice the first counts.
      *
+     * A container is followed from its start tag to the end tag that closes it, counting the elements
+     * of the same name inside. An end tag that is missing makes the container longer, never shorter.
+     *
      * @param string $html
      * @param list<string> $names lower-case tag names
+     * @param list<string> $containers lower-case attribute names that make an element a container
      * @return list<array{name:string, start:int, end:int, attributes:array<string, string>, inPicture:bool,
-     *     doubtful:bool}>
+     *     inContainer:bool, doubtful:bool}>
      */
-    public function scan(string $html, array $names = ['img']): array
+    public function scan(string $html, array $names = ['img'], array $containers = []): array
     {
         $wanted = array_fill_keys($names, true);
+        $marks = [];
+        foreach ($containers as $attribute) {
+            if (stripos($html, $attribute) !== false) {
+                $marks[] = $attribute;
+            }
+        }
+        $container = null;
+        $containerDepth = 0;
         $tags = [];
         $length = strlen($html);
         $pictures = 0;
@@ -72,7 +90,9 @@ class TagScanner
             $nameLength = strcspn($html, self::SPACE . '/>', $nameAt);
             $name = strtolower(substr($html, $nameAt, $nameLength));
             $report = !$closing && $templates === 0 && isset($wanted[$name]);
-            $attributes = $report ? [] : null;
+            $opens = !$closing && $marks !== [] && $container === null && $templates === 0
+                && !isset(self::VOID_ELEMENTS[$name]);
+            $attributes = $report || $opens ? [] : null;
             $doubtful = false;
             $end = $this->tagEnd($html, $nameAt + $nameLength, $length, $attributes, $doubtful);
             if ($end < 0) {
@@ -84,12 +104,21 @@ class TagScanner
                 } elseif ($name === 'template' && $templates > 0) {
                     $templates--;
                 }
+                if ($name === $container && --$containerDepth === 0) {
+                    $container = null;
+                }
                 $at = $end;
                 continue;
             }
             if ($report) {
                 $tags[] = ['name' => $name, 'start' => $at, 'end' => $end, 'attributes' => $attributes,
-                    'inPicture' => $pictures > 0, 'doubtful' => $doubtful];
+                    'inPicture' => $pictures > 0, 'inContainer' => $container !== null, 'doubtful' => $doubtful];
+            }
+            if ($name === $container) {
+                $containerDepth++;
+            } elseif ($opens && array_intersect_key($attributes, array_flip($marks)) !== []) {
+                $container = $name;
+                $containerDepth = 1;
             }
             if ($name === 'picture') {
                 $pictures++;

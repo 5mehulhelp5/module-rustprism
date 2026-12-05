@@ -19,13 +19,7 @@ class Shop
     public const DEFAULTS = [
         Settings::XML_PATH_ENABLED => '1',
         Settings::XML_PATH_FORMATS => 'webp',
-        Settings::XML_PATH_QUALITY . 'webp' => '80',
-        Settings::XML_PATH_QUALITY . 'avif' => '65',
-        Settings::XML_PATH_ROOTS => 'catalog/product,catalog/category,wysiwyg',
-        Settings::XML_PATH_ROW_CAP => '0',
-        Settings::XML_PATH_THREADS => '0',
         Settings::XML_PATH_OUTPUT_ENABLED => '1',
-        Settings::XML_PATH_OUTPUT_QUEUE => '1',
     ];
 
     /**
@@ -36,8 +30,19 @@ class Shop
      */
     public static function settings(array $values = []): Settings
     {
+        return new Settings(self::config($values));
+    }
+
+    /**
+     * A configuration with the given values over the defaults above.
+     *
+     * @param array<string, mixed> $values by path
+     * @return ScopeConfigInterface
+     */
+    public static function config(array $values = []): ScopeConfigInterface
+    {
         $values += self::DEFAULTS;
-        $config = new class ($values) implements ScopeConfigInterface {
+        return new class ($values) implements ScopeConfigInterface {
             /**
              * @param array<string, mixed> $values
              */
@@ -61,7 +66,6 @@ class Shop
                 return (bool) ($this->values[$path] ?? false);
             }
         };
-        return new Settings($config);
     }
 
     /**

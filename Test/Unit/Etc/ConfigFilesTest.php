@@ -3,101 +3,131 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Test\Unit\Etc;
 
-use Magento\Framework\Image\Factory as FrameworkFactory;
-use Magento\MediaStorage\Service\ImageResize;
 use PHPUnit\Framework\TestCase;
-use Storeframe\Rustprism\Console\Command\Status;
-use Storeframe\Rustprism\Model\Image\Factory;
-use Storeframe\Rustprism\Plugin\FlushBatch;
+use Storeframe\Rustprism\Model\Config\Source\Formats;
+use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
- * The module's configuration files: what is wired where, and the defaults.
+ * The module's configuration files: three settings that are off, no table, no observer, and what
+ * pages load while page output is on.
  */
 class ConfigFilesTest extends TestCase
 {
+    private function file(string $file): string
+    {
+        return (string) file_get_contents(dirname(__DIR__, 3) . '/' . $file);
+    }
+
     private function xml(string $file): \SimpleXMLElement
     {
-        $xml = simplexml_load_file(dirname(__DIR__, 3) . '/' . $file);
+        $xml = simplexml_load_string($this->file($file));
         $this->assertNotFalse($xml, $file);
         return $xml;
     }
 
-    public function testOnlyTheResizeServiceGetsTheFactoryAndThePlugin(): void
+    public function testThereAreExactlyThreeSettingsAndEverythingIsOffByDefault(): void
     {
-        $di = $this->xml('etc/di.xml');
-
-        $types = $di->xpath('/config/type[arguments/argument[@name="imageFactory"]]');
-        $this->assertCount(1, $types);
-        $this->assertSame(ImageResize::class, (string) $types[0]['name']);
-        $this->assertSame(Factory::class, (string) $types[0]->arguments->argument);
-        $this->assertSame('object', (string) $types[0]->arguments->argument->attributes('xsi', true)['type']);
-        $this->assertSame(FlushBatch::class, (string) $types[0]->plugin['type']);
-        $this->assertSame(
-            [],
-            $di->xpath('/config/preference[not(starts-with(@for, "Storeframe\\Rustprism\\"))]'),
-            'the image factory is not replaced for anyone else, and no class of another module is'
-        );
-        $this->assertCount(1, $di->xpath('//plugin'));
-        $this->assertTrue(is_subclass_of(Factory::class, FrameworkFactory::class));
-    }
-
-    public function testThePluginMethodsMatchTheServiceMethods(): void
-    {
-        foreach (['resizeFromImageName', 'resizeFromThemes'] as $method) {
-            $service = new \ReflectionMethod(ImageResize::class, $method);
-            $plugin = new \ReflectionMethod(FlushBatch::class, 'around' . ucfirst($method));
-            $this->assertTrue($service->isPublic());
-            $this->assertSame(
-                array_map(static fn (\ReflectionParameter $p): string => $p->getName(), $service->getParameters()),
-                array_map(
-                    static fn (\ReflectionParameter $p): string => $p->getName(),
-                    array_slice($plugin->getParameters(), 2)
-                )
-            );
+        $defaults = $this->xml('etc/config.xml')->default->rustprism;
+        $paths = [];
+        foreach ($defaults->children() as $group) {
+            foreach ($group->children() as $field) {
+                $paths['rustprism/' . $group->getName() . '/' . $field->getName()] = (string) $field;
+            }
         }
+
+        $this->assertSame([
+            Settings::XML_PATH_ENABLED => '0',
+            Settings::XML_PATH_FORMATS => 'webp',
+            Settings::XML_PATH_OUTPUT_ENABLED => '0',
+        ], $paths);
     }
 
-    public function testTheStatusCommandIsRegistered(): void
+    public function testEverySettingHasItsAdminFieldAndThereIsNoOther(): void
     {
-        $items = $this->xml('etc/di.xml')->xpath('//argument[@name="commands"]/item');
+        $fields = [];
+        foreach ($this->xml('etc/adminhtml/system.xml')->xpath('//field') as $field) {
+            $fields[(string) $field->config_path] = [(string) $field['showInDefault'], (string) $field['showInWebsite'],
+                (string) $field['showInStore']];
+        }
 
-        $this->assertCount(2, $items);
-        $this->assertSame(Status::class, (string) $items[0]);
+        $this->assertSame([
+            Settings::XML_PATH_ENABLED => ['1', '0', '0'],
+            Settings::XML_PATH_FORMATS => ['1', '0', '0'],
+            Settings::XML_PATH_OUTPUT_ENABLED => ['1', '1', '1'],
+        ], $fields, 'making copies is set shop-wide, page output per website or store');
+        $this->assertStringContainsString('<source_model>' . Formats::class . '</source_model>', $this->file('etc/adminhtml/system.xml'));
     }
 
-    public function testTheSwitchIsOffByDefaultAndThreadsMeanAllCores(): void
+    public function testThereIsNoTableNoObserverAndNoPreference(): void
     {
-        $config = $this->xml('etc/config.xml');
+        $module = dirname(__DIR__, 3);
 
-        $this->assertSame('0', (string) $config->default->rustprism->resize->enabled);
-        $this->assertSame('0', (string) $config->default->rustprism->resize->threads);
+        $this->assertFileDoesNotExist($module . '/etc/db_schema.xml');
+        $this->assertFileDoesNotExist($module . '/etc/db_schema_whitelist.json');
+        $this->assertFileDoesNotExist($module . '/etc/events.xml');
+        $this->assertDirectoryDoesNotExist($module . '/Setup');
+        $this->assertSame([], $this->xml('etc/di.xml')->xpath('//preference'));
+        $this->assertSame([], $this->xml('etc/di.xml')->xpath('//plugin'));
     }
 
-    public function testTheAdminFieldsUseTheSettingsPaths(): void
+    public function testTheModuleLoadsAfterTheThemeModuleOnlyAndThePackageAsksForWhatItUses(): void
     {
-        $paths = array_map('strval', $this->xml('etc/adminhtml/system.xml')->xpath('//field/config_path'));
+        $sequence = [];
+        foreach ($this->xml('etc/module.xml')->module->sequence->module as $module) {
+            $sequence[] = (string) $module['name'];
+        }
+        $composer = json_decode($this->file('composer.json'), true);
 
-        $this->assertSame(['rustprism/resize/enabled', 'rustprism/resize/threads'], array_slice($paths, 0, 2));
-    }
-
-    public function testTheModuleLoadsAfterTheModulesItWires(): void
-    {
-        $module = $this->xml('etc/module.xml');
-
-        $this->assertSame('Storeframe_Rustprism', (string) $module->module['name']);
+        $this->assertSame(['Magento_Theme'], $sequence);
         $this->assertSame(
-            ['Magento_MediaStorage', 'Magento_Catalog', 'Magento_Cron', 'Magento_Store', 'Magento_Theme'],
-            array_map(static fn ($m): string => (string) $m['name'], $module->xpath('//sequence/module'))
+            ['php', 'magento/framework', 'magento/module-config', 'magento/module-cron', 'magento/module-store',
+                'magento/module-theme'],
+            array_keys($composer['require'])
         );
+        $this->assertSame(['/rust'], $composer['archive']['exclude']);
+        $this->assertSame('magento2-module', $composer['type']);
     }
 
-    public function testThePackageLeavesTheSourceOfTheProgramOut(): void
+    public function testThePageLoadsTheRuleAndTheScriptOnlyWhilePageOutputIsOn(): void
     {
-        $composer = json_decode((string) file_get_contents(dirname(__DIR__, 3) . '/composer.json'), true);
+        $layout = $this->xml('view/frontend/layout/default.xml');
+        $block = $layout->xpath('//block')[0];
+        $template = $this->file('view/frontend/templates/picture.phtml');
 
-        $this->assertSame('storeframe/module-rustprism', $composer['name']);
-        $this->assertSame('magento2-module', $composer['type']);
-        $this->assertSame(['/rust', '/Test/golden'], $composer['archive']['exclude']);
-        $this->assertSame(['Storeframe\\Rustprism\\' => ''], $composer['autoload']['psr-4']);
+        $this->assertSame(Settings::XML_PATH_OUTPUT_ENABLED, (string) $block['ifconfig']);
+        $this->assertSame('Storeframe_Rustprism::picture.phtml', (string) $block['template']);
+        $this->assertStringContainsString("'picture[data-rustprism]{display:contents}'", $template);
+        $this->assertStringContainsString("Storeframe_Rustprism::js/picture-sources.js", $template);
+        $this->assertStringContainsString('$secureRenderer->renderTag(', $template, 'so that a content security policy lets them through');
+        $this->assertFileExists(dirname(__DIR__, 3) . '/view/frontend/web/js/picture-sources.js');
+    }
+
+    public function testTheScriptWatchesAttributeChangesOnceAndNeedsNoLibrary(): void
+    {
+        $script = $this->file('view/frontend/web/js/picture-sources.js');
+
+        $this->assertSame(1, substr_count($script, 'new window.MutationObserver('));
+        $this->assertStringContainsString("attributeFilter: ['src', 'srcset']", $script);
+        $this->assertStringContainsString("document.addEventListener('error'", $script);
+        $this->assertStringNotContainsString('require(', $script);
+        $this->assertStringNotContainsString('define(', $script);
+        $this->assertStringNotContainsString('jQuery', $script);
+    }
+
+    public function testNoClassUsesTheObjectManagerAndEveryFileIsStrict(): void
+    {
+        $module = dirname(__DIR__, 3);
+        $checked = 0;
+        foreach (['Console', 'Cron', 'Model', 'Plugin'] as $folder) {
+            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($module . '/' . $folder, \FilesystemIterator::SKIP_DOTS));
+            foreach ($files as $file) {
+                $code = (string) file_get_contents($file->getPathname());
+                $this->assertStringStartsWith("<?php\ndeclare(strict_types=1);\n", $code, $file->getPathname());
+                $this->assertStringNotContainsString('ObjectManager::getInstance', $code, $file->getPathname());
+                $this->assertStringNotContainsString('ObjectManagerInterface', $code, $file->getPathname());
+                $checked++;
+            }
+        }
+        $this->assertGreaterThan(15, $checked);
     }
 }
