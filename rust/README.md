@@ -35,8 +35,10 @@ Result on stdout, one entry per size in input order:
 with a `reason`). A refused or failed size writes no file; the caller draws it with its own image code.
 Exit status 0 means the list was processed, 2 a usage error or an unreadable job list.
 
-Each original is decoded once. A file is written under a temporary name in the target folder and then
-renamed, with mode 0664 less the umask. Target folders must exist.
+Each original is decoded once. A file is written under a temporary name in the target folder,
+`.<target name>.<process id>-<number>.tmp`, and then renamed, with mode 0664 less the umask. Target
+folders must exist. A run that is killed can leave temporary files of that form; the caller knows the
+process id and removes them.
 
 Refused: a watermark, a size without both width and height, an unknown rule, a relative path, JPEG
 quality outside 24 to 100 (0 or none means 75), file types other than JPEG and PNG, palette PNGs, PNGs

@@ -692,6 +692,12 @@ fn encode_png(frame: &Frame) -> io::Result<Vec<u8>> {
 
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
+/// The temporary name of a target while it is written: `.<target name>.<process id>-<number>.tmp`.
+/// The caller relies on this form to remove what a stopped run left behind.
+fn temp_name(target_name: &str, process: u32, sequence: u64) -> String {
+    format!(".{target_name}.{process}-{sequence}.tmp")
+}
+
 /// Writes under a temporary name in the target's folder, then renames, so a reader never sees a
 /// partial file. The mode is 0664 less the umask. The folder must exist.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -699,10 +705,10 @@ pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(io::Error::other("target has no folder or name"));
     };
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(format!(
-        ".{}.{}-{sequence}.tmp",
-        name.to_string_lossy(),
-        std::process::id()
+    let temp = dir.join(temp_name(
+        &name.to_string_lossy(),
+        std::process::id(),
+        sequence,
     ));
     let written = fs::OpenOptions::new()
         .write(true)
@@ -767,6 +773,11 @@ mod tests {
             rows.len(),
             wrong.first()
         );
+    }
+
+    #[test]
+    fn the_temporary_name_has_the_form_the_caller_cleans_up() {
+        assert_eq!(temp_name("a b.jpg", 4711, 3), ".a b.jpg.4711-3.tmp");
     }
 
     #[test]

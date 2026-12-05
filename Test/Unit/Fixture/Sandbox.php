@@ -120,13 +120,15 @@ class Sandbox
      * input answered with one result per size. The target's file name decides the result: `refuse*` is
      * refused, `fail*` fails, `vanish*` is reported drawn without a file, anything else is written with
      * mode 0600. It keeps its last arguments and input next to itself, and counts its starts. A file `mode` next to it changes
-     * the whole answer: `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
+     * the whole answer: `hang` (temporary files, then no answer), `crash` (temporary files, then killed by a signal),
+     * `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
      * numbers), `noresults` (results that are no list), `list` (an answer that is a plain list).
      *
      * @param string $version what `--version` prints
+     * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
      * @return Binary
      */
-    public function binary(string $version = Binary::ACCEPTED_VERSION): Binary
+    public function binary(string $version = Binary::ACCEPTED_VERSION, ?float $drawTimeout = null): Binary
     {
         $file = $this->root . '/module/bin/rustprism-x86_64';
         $script = <<<'PHP'
@@ -142,6 +144,20 @@ class Sandbox
             file_put_contents(__DIR__ . '/last-input.json', $input);
             file_put_contents(__DIR__ . '/runs', 'x', FILE_APPEND);
             $mode = is_file(__DIR__ . '/mode') ? trim(file_get_contents(__DIR__ . '/mode')) : '';
+            if ($mode === 'hang' || $mode === 'crash') {
+                // as the program does mid-write: a temporary file per target, named with its own pid
+                foreach (json_decode($input, true)['jobs'] as $job) {
+                    foreach ($job['sizes'] as $n => $size) {
+                        $temp = dirname($size['target']) . '/.' . basename($size['target']) . '.' . getmypid()
+                            . '-' . $n . '.tmp';
+                        file_put_contents($temp, 'half a picture');
+                    }
+                }
+                if ($mode === 'crash') {
+                    posix_kill(getmypid(), 11);
+                }
+                sleep(120);
+            }
             if ($mode === 'exit2') {
                 fwrite(STDERR, "rustprism: job list unreadable\n");
                 exit(2);
@@ -185,15 +201,16 @@ class Sandbox
         file_put_contents($file, str_replace('%VERSION%', $version, $script));
         chmod($file, 0755);
         file_put_contents($file . '.sha256', hash_file('sha256', $file) . "  rustprism-x86_64\n");
-        return $this->binaryWithoutFile();
+        return $this->binaryWithoutFile($drawTimeout);
     }
 
     /**
      * The locator over the module folder as it is (no binary unless one was installed).
      *
+     * @param float|null $drawTimeout seconds a job list may take, instead of the real limits
      * @return Binary
      */
-    public function binaryWithoutFile(): Binary
+    public function binaryWithoutFile(?float $drawTimeout = null): Binary
     {
         $registrar = new class ($this->root . '/module') extends ComponentRegistrar {
             /**
@@ -211,7 +228,7 @@ class Sandbox
                 return $this->path;
             }
         };
-        return new Binary($registrar, new BinaryCheck(new VarFile($this->filesystem())), 'x86_64');
+        return new Binary($registrar, new BinaryCheck(new VarFile($this->filesystem())), 'x86_64', $drawTimeout);
     }
 
     /**

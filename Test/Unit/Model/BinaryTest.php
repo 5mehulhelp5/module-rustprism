@@ -319,6 +319,79 @@ class BinaryTest extends TestCase
         $this->assertStringContainsString('job list unreadable', $answer['stderr']);
     }
 
+    /**
+     * A job list of two targets in one folder, with files of other owners next to them.
+     *
+     * @return array{0:array, 1:string, 2:string[]} the jobs, the folder and the files that must stay
+     */
+    private function twoTargetsAmongOtherFiles(): array
+    {
+        $folder = $this->sandbox->root . '/media/catalog/product/cache/x';
+        mkdir($folder, 0777, true);
+        $stay = [
+            $folder . '/.a.jpg.424242-0.tmp',
+            $folder . '/.a.jpg.' . getmypid() . '-0.tmp',
+            $folder . '/.other.jpg.999999-0.tmp',
+            $folder . '/a.jpg.tmp',
+            $folder . '/kept.jpg',
+        ];
+        foreach ($stay as $file) {
+            file_put_contents($file, 'not of this run');
+        }
+        $jobs = [['source' => '/a.jpg', 'sizes' => [['target' => $folder . '/a.jpg'], ['target' => $folder . '/b[1].jpg']]]];
+        return [$jobs, $folder, $stay];
+    }
+
+    public function testAProgramThatHangsIsStoppedAtItsLimitAndItsTemporaryFilesAreRemoved(): void
+    {
+        $binary = $this->sandbox->binary(drawTimeout: 1.5);
+        $this->sandbox->binaryMode('hang');
+        [$jobs, $folder, $stay] = $this->twoTargetsAmongOtherFiles();
+
+        $start = microtime(true);
+        $answer = $binary->draw($jobs);
+        $seconds = microtime(true) - $start;
+
+        $this->assertSame(-1, $answer['exit']);
+        $this->assertStringContainsString('stopped after 1.5 s', $answer['stderr']);
+        $this->assertGreaterThan(1.4, $seconds);
+        $this->assertLessThan(4.0, $seconds, 'the caller is not held past the limit');
+        $left = array_values(array_diff(scandir($folder), ['.', '..']));
+        sort($left);
+        $want = array_map('basename', $stay);
+        sort($want);
+        $this->assertSame($want, $left, 'only this run\'s temporary files are removed');
+        $this->assertSame(1, $this->sandbox->binaryRuns(), 'the stand-in really started and wrote');
+    }
+
+    public function testAProgramThatCrashesLeavesNoTemporaryFiles(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->sandbox->binaryMode('crash');
+        [$jobs, $folder, $stay] = $this->twoTargetsAmongOtherFiles();
+
+        $answer = $binary->draw($jobs);
+
+        $this->assertNotSame(0, $answer['exit']);
+        $left = array_values(array_diff(scandir($folder), ['.', '..']));
+        sort($left);
+        $want = array_map('basename', $stay);
+        sort($want);
+        $this->assertSame($want, $left);
+    }
+
+    public function testTheLimitIsShortForARequestAndLongForTheCommandLine(): void
+    {
+        $binary = $this->sandbox->binary();
+
+        $this->assertSame(5.5, $binary->drawLimit(1, true));
+        $this->assertSame(12.5, $binary->drawLimit(15, true));
+        $this->assertSame(20.0, $binary->drawLimit(30, true));
+        $this->assertSame(20.0, $binary->drawLimit(5000, true), 'a request is never held longer');
+        $this->assertSame(65.0, $binary->drawLimit(1, false));
+        $this->assertSame(5060.0, $binary->drawLimit(1000, false));
+    }
+
     public function testALargeJobListDoesNotBlock(): void
     {
         $binary = $this->sandbox->binary();

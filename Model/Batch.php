@@ -53,12 +53,18 @@ class Batch
     private int $scopes = 0;
 
     /**
+     * @var bool
+     */
+    private readonly bool $request;
+
+    /**
      * @param Binary $binary
      * @param ImageFactory $imageFactory the framework's factory, for the pictures the program does not draw
      * @param Readiness $readiness
      * @param LastRun $lastRun
      * @param LoggerInterface $logger
      * @param SourceLimit $sourceLimit
+     * @param bool|null $request whether a web request waits for the pictures; null asks PHP
      */
     public function __construct(
         private readonly Binary $binary,
@@ -66,8 +72,10 @@ class Batch
         private readonly Readiness $readiness,
         private readonly LastRun $lastRun,
         private readonly LoggerInterface $logger,
-        private readonly SourceLimit $sourceLimit
+        private readonly SourceLimit $sourceLimit,
+        ?bool $request = null
     ) {
+        $this->request = $request ?? PHP_SAPI !== 'cli';
     }
 
     /**
@@ -301,7 +309,12 @@ class Batch
      */
     private function ask(array $list, array $order, array $jobs, array &$counts): ?array
     {
-        $answer = $this->binary->draw($list, $this->readiness->threads(), $this->sourceLimit->pixels());
+        $answer = $this->binary->draw(
+            $list,
+            $this->readiness->threads(),
+            $this->sourceLimit->pixels(),
+            $this->request
+        );
         $counts['seconds'] = $answer['seconds'];
         $report = $answer['exit'] === 0 ? json_decode($answer['stdout'], true) : null;
         $results = is_array($report) ? ($report['results'] ?? null) : null;

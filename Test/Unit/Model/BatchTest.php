@@ -400,6 +400,23 @@ class BatchTest extends TestCase
         }
     }
 
+    public function testAProgramThatHangsIsStoppedAndTheFrameworkDrawsWithNothingLeftBehind(): void
+    {
+        $this->batch = $this->batch($this->sandbox->binary(drawTimeout: 1.0));
+        $this->sandbox->binaryMode('hang');
+        $one = $this->record('a.jpg', 'one');
+        $two = $this->record('b.jpg', 'one');
+
+        $this->assertSame([], $this->batch->flush());
+
+        $this->assertStringEqualsFile($one, 'drawn by the framework');
+        $this->assertStringEqualsFile($two, 'drawn by the framework');
+        $left = array_values(array_diff(scandir(dirname($one)), ['.', '..']));
+        sort($left);
+        $this->assertSame(['a.jpg', 'b.jpg'], $left);
+        $this->assertStringContainsString('stopped after', $this->logged[0]);
+    }
+
     public function testABinaryThatIsGoneAtRunTimeLeavesEverythingToTheFramework(): void
     {
         $this->batch = $this->batch($this->sandbox->binaryWithoutFile());

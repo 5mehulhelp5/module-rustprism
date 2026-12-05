@@ -26,11 +26,27 @@ class Binary
     /** `rustprism --version` output this module release accepts. */
     public const ACCEPTED_VERSION = 'rustprism 0.1.0';
 
-    private const VERSION_TIMEOUT = 30;
+    /** Seconds the program may take to print its version. */
+    private const VERSION_LIMIT = 5.0;
 
-    /** Seconds a job list may take at least, and per size on top of that. */
-    private const DRAW_TIMEOUT = 60;
-    private const DRAW_TIMEOUT_PER_SIZE = 5;
+    /**
+     * Seconds a job list may take on the command line (the resize command, a queue consumer): a base
+     * and a part per size. Generous, because nobody waits and a stopped run is drawn again in PHP.
+     */
+    private const COMMAND_LIMIT = 60.0;
+    private const COMMAND_LIMIT_PER_SIZE = 5.0;
+
+    /**
+     * Seconds a job list may take while a web request waits for a missing picture: a base, a part per
+     * size, and a ceiling that holds whatever the number of sizes. The program draws the sizes of one
+     * original in well under a second, so five seconds and half a second per size leave a wide margin
+     * on a busy host, and twenty seconds is the longest a hung program can hold a PHP worker before
+     * PHP draws the pictures itself. PHP's own max_execution_time does not count the time spent
+     * waiting for a program, so this limit is the only one.
+     */
+    private const REQUEST_LIMIT = 5.0;
+    private const REQUEST_LIMIT_PER_SIZE = 0.5;
+    private const REQUEST_LIMIT_MOST = 20.0;
 
     /**
      * @var string
@@ -51,11 +67,13 @@ class Binary
      * @param ComponentRegistrar $componentRegistrar
      * @param BinaryCheck $binaryCheck
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
+     * @param float|null $drawTimeout seconds a job list may take instead of drawLimit(); for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
         private readonly BinaryCheck $binaryCheck,
-        ?string $machine = null
+        ?string $machine = null,
+        private readonly ?float $drawTimeout = null
     ) {
         $this->machine = $machine ?? php_uname('m');
     }
@@ -236,8 +254,23 @@ class Binary
      */
     private function askVersion(): ?string
     {
-        $r = $this->run(['--version'], self::VERSION_TIMEOUT);
+        $r = $this->run(['--version'], self::VERSION_LIMIT);
         return $r['exit'] === 0 ? trim($r['stdout']) : null;
+    }
+
+    /**
+     * Seconds a job list of that many sizes may take.
+     *
+     * @param int $sizes
+     * @param bool $request whether a web request waits for the pictures
+     * @return float
+     */
+    public function drawLimit(int $sizes, bool $request): float
+    {
+        if ($request) {
+            return min(self::REQUEST_LIMIT_MOST, self::REQUEST_LIMIT + self::REQUEST_LIMIT_PER_SIZE * $sizes);
+        }
+        return self::COMMAND_LIMIT + self::COMMAND_LIMIT_PER_SIZE * $sizes;
     }
 
     /**
@@ -245,15 +278,19 @@ class Binary
      *
      * $jobs is the program's job list: one entry per original with `source` and its `sizes`.
      * $threads 0 lets the program use every core. $maxSourcePixels lowers the program's cap on the
-     * pixels of an original (Model/SourceLimit); null leaves the program's own. The binary is
-     * looked at again first (problem()); a file with a problem is not run and the answer says why.
+     * pixels of an original (Model/SourceLimit); null leaves the program's own. $request says a web
+     * request waits, which shortens the time limit (drawLimit()). The binary is looked at again first
+     * (problem()); a file with a problem is not run and the answer says why. A program that is
+     * stopped at its limit or ends in any way but exit 0 may have left temporary files of unfinished
+     * pictures; those of this run are removed.
      *
      * @param array $jobs
      * @param int $threads
      * @param int|null $maxSourcePixels
+     * @param bool $request
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
-    public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null): array
+    public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null, bool $request = false): array
     {
         $problem = $this->problem();
         if ($problem !== null) {
@@ -261,7 +298,7 @@ class Binary
         }
         $sizes = 0;
         foreach ($jobs as $job) {
-            $sizes += count($job['sizes']);
+            $sizes += count($job['sizes'] ?? []);
         }
         $input = json_encode(['jobs' => $jobs], JSON_UNESCAPED_SLASHES);
         if (!is_string($input)) {
@@ -272,7 +309,53 @@ class Binary
         if ($maxSourcePixels !== null) {
             array_push($args, '--max-source-pixels', (string) max(0, $maxSourcePixels));
         }
-        return $this->run($args, self::DRAW_TIMEOUT + self::DRAW_TIMEOUT_PER_SIZE * $sizes, $input);
+        $answer = $this->run($args, $this->drawTimeout ?? $this->drawLimit($sizes, $request), $input);
+        if ($answer['exit'] !== 0 && ($answer['pid'] ?? 0) > 0) {
+            $this->removeLeftovers($jobs, (int) $answer['pid']);
+        }
+        unset($answer['pid']);
+        return $answer;
+    }
+
+    /**
+     * Removes the temporary files a run of the program left in the target folders.
+     *
+     * The program writes a picture as `.<target name>.<its process id>-<number>.tmp` next to the target
+     * and renames it when it is complete. Only names of exactly that form, for a target of this job
+     * list and with the process id of this run, are removed; nothing else in the folders is touched.
+     *
+     * @param array $jobs
+     * @param int $pid the process id the program ran under
+     * @return void
+     */
+    private function removeLeftovers(array $jobs, int $pid): void
+    {
+        try {
+            $names = [];
+            foreach ($jobs as $job) {
+                foreach ($job['sizes'] ?? [] as $size) {
+                    $target = (string) ($size['target'] ?? '');
+                    if ($target !== '') {
+                        $names[dirname($target)]['.' . basename($target) . '.' . $pid . '-'] = true;
+                    }
+                }
+            }
+            foreach ($names as $folder => $prefixes) {
+                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a folder that is gone has nothing to remove
+                foreach (@scandir($folder) ?: [] as $entry) {
+                    foreach (array_keys($prefixes) as $prefix) {
+                        $prefix = (string) $prefix;
+                        $rest = str_starts_with($entry, $prefix) ? substr($entry, strlen($prefix)) : '';
+                        if (preg_match('/^\d+\.tmp$/', $rest) && is_file($folder . '/' . $entry)) {
+                            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a file already gone is fine
+                            @unlink($folder . '/' . $entry);
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            return;
+        }
     }
 
     /**
@@ -283,11 +366,11 @@ class Binary
      * whatever goes wrong is an answer with exit -1 and the reason.
      *
      * @param list<string> $args
-     * @param int $timeout
+     * @param float $timeout
      * @param string|null $input
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid?:int}
      */
-    private function run(array $args, int $timeout, ?string $input = null): array
+    private function run(array $args, float $timeout, ?string $input = null): array
     {
         $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
         $problem = $this->startProblem();
@@ -305,11 +388,11 @@ class Binary
      * Starts the binary and waits for it; see run().
      *
      * @param list<string> $args
-     * @param int $timeout
+     * @param float $timeout
      * @param string|null $input
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid:int}
      */
-    private function start(array $args, int $timeout, ?string $input): array
+    private function start(array $args, float $timeout, ?string $input): array
     {
         $start = microtime(true);
         $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
@@ -332,6 +415,8 @@ class Binary
         $out = '';
         $err = '';
         $exit = -1;
+        // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
+        $pid = (int) proc_get_status($proc)['pid'];
         try {
             stream_set_blocking($pipes[1], false);
             stream_set_blocking($pipes[2], false);
@@ -340,7 +425,8 @@ class Binary
                 $w = null;
                 $e = null;
                 // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
-                if (@stream_select($read, $w, $e, 1) !== false) {
+                $wait = max(0.0, min(1.0, $timeout - (microtime(true) - $start)));
+                if (@stream_select($read, $w, $e, (int) $wait, (int) (($wait - (int) $wait) * 1e6)) !== false) {
                     foreach ($read as $p) {
                         $chunk = (string) fread($p, 65536);
                         if ($p === $pipes[1]) {
@@ -358,10 +444,10 @@ class Binary
                     $err .= (string) stream_get_contents($pipes[2]);
                     break;
                 }
-                if (microtime(true) - $start > $timeout) {
+                if (microtime(true) - $start >= $timeout) {
                     // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process above after its time limit
                     proc_terminate($proc, 9);
-                    $err .= "\nkilled after {$timeout}s";
+                    $err = trim($err . "\nstopped after " . round($timeout, 1) . ' s');
                     break;
                 }
             }
@@ -377,6 +463,7 @@ class Binary
             // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
             proc_close($proc);
         }
-        return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start];
+        return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start,
+            'pid' => $pid];
     }
 }

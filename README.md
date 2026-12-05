@@ -65,6 +65,14 @@ draws it, in the same run, and nothing else changes:
 The program refuses what it cannot reproduce exactly (for example palette PNGs and CMYK JPEGs; the list
 is in `rust/README.md`) instead of approximating it.
 
+A program that does not answer is stopped: after 60 seconds plus 5 per size on the command line (the
+resize command, queue consumers), and after 5 seconds plus half a second per size, at most 20 seconds,
+while a web request waits for a missing picture. The program normally needs well under a second for
+the sizes of one original, and PHP's `max_execution_time` does not count time spent waiting for a
+program, so 20 seconds is the longest a hung program can hold a PHP worker. After a stop or a crash
+the module removes the temporary files that run left in the target folders (only names of the
+program's own form with that run's process id) and the framework draws the pictures.
+
 The module's own steps never fail a picture: whatever goes wrong in its checks, in running the program
 or in reading its answer is caught, logged as a warning and the framework draws. Errors of the
 framework's own drawing are not touched and are reported where the framework reports them: the resize command lists a failed original with
