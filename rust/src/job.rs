@@ -17,9 +17,6 @@ pub struct ConvertJob {
     /// `avif` or `webp`; kept as text so that an unknown one costs this job, not the list.
     pub format: String,
     pub quality: Option<i64>,
-    pub alpha_quality: Option<i64>,
-    /// The AVIF encoder's speed; a WebP is not affected.
-    pub speed: Option<i64>,
     pub min_saving_percent: Option<i64>,
     /// A field this program does not know cannot be honoured, so the job is refused.
     #[serde(flatten)]

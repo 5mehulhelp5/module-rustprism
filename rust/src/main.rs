@@ -23,18 +23,17 @@ use rayon::prelude::*;
 
 use job::{ConvertJob, ConvertList, Converted, Report, Status, Stop, failed, refused};
 
-const USAGE: &str = "usage: rustprism convert [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json\n       rustprism --version";
+const USAGE: &str = "usage: rustprism convert [--threads N] [--max-source-pixels N] < jobs.json\n       rustprism --version";
 
 /// An original with more pixels than this is refused: 64 million pixels decode to 192 MB of RGB. The caller can lower the cap, not raise it.
 const MAX_SOURCE_PIXELS: u64 = 64_000_000;
 
-/// Bytes the originals decoded at the same time may take together, unless the caller names its own.
+/// Bytes the originals decoded at the same time may take together.
 const MEMORY_BUDGET: u64 = 1 << 30;
 
 struct Options {
     threads: usize,
     max_source_pixels: u64,
-    memory_budget: u64,
 }
 
 enum Command {
@@ -55,7 +54,6 @@ fn parse_options(args: &[String]) -> Option<Command> {
     let mut options = Options {
         threads: 0,
         max_source_pixels: MAX_SOURCE_PIXELS,
-        memory_budget: MEMORY_BUDGET,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -65,9 +63,6 @@ fn parse_options(args: &[String]) -> Option<Command> {
             "--max-source-pixels" => {
                 let cap: u64 = args.next()?.parse().ok()?;
                 options.max_source_pixels = cap.min(MAX_SOURCE_PIXELS);
-            }
-            "--memory-budget" => {
-                options.memory_budget = args.next()?.parse().ok().filter(|n| *n > 0)?;
             }
             _ => return None,
         }
@@ -96,12 +91,12 @@ struct Limits {
 }
 
 impl Limits {
-    fn new(options: &Options, threads: usize) -> Self {
+    fn new(max_source_pixels: u64, budget: u64, threads: usize) -> Self {
         let threads = u64::try_from(threads.max(1)).unwrap_or(u64::MAX);
         Self {
-            max_source_pixels: options.max_source_pixels,
-            budget: options.memory_budget,
-            share: options.memory_budget / threads,
+            max_source_pixels,
+            budget,
+            share: budget / threads,
         }
     }
 }
@@ -259,7 +254,7 @@ fn report<T: serde::Serialize + Send>(
         .build()
         .map_err(|e| format!("thread pool: {e}"))?;
     let threads = pool.current_num_threads();
-    let limits = Limits::new(options, threads);
+    let limits = Limits::new(options.max_source_pixels, MEMORY_BUDGET, threads);
     let results = pool.install(|| work(&limits));
     let report = Report {
         version: env!("CARGO_PKG_VERSION"),
@@ -307,12 +302,7 @@ mod tests {
     use super::*;
 
     fn limits(max_source_pixels: u64, budget: u64, threads: usize) -> Limits {
-        let options = Options {
-            threads,
-            max_source_pixels,
-            memory_budget: budget,
-        };
-        Limits::new(&options, threads)
+        Limits::new(max_source_pixels, budget, threads)
     }
 
     fn header(kind: source::Kind, width: u32, height: u32, progressive: bool) -> source::Header {
@@ -331,7 +321,7 @@ mod tests {
             unreachable!("the mode alone is a run");
         };
         assert_eq!(options.max_source_pixels, 64_000_000);
-        assert_eq!(options.memory_budget, 1 << 30);
+        assert_eq!(MEMORY_BUDGET, 1 << 30);
     }
 
     #[test]

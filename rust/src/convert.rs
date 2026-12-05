@@ -14,6 +14,9 @@ pub enum Format {
     Webp,
 }
 
+/// The AVIF encoder's speed, 1 (slowest, smallest) to 10.
+const AVIF_SPEED: u8 = 6;
+
 /// A WebP cannot be larger than this a side.
 const WEBP_MAX_SIDE: u32 = 16_383;
 
@@ -23,8 +26,6 @@ pub struct Plan {
     pub format: Format,
     pub quality: f32,
     pub alpha_quality: f32,
-    /// The AVIF encoder's speed, 1 (slowest, smallest) to 10.
-    pub speed: u8,
     /// The copy is kept only when it is at least this many percent smaller than the original file.
     pub min_saving_percent: u64,
 }
@@ -37,9 +38,8 @@ fn within(value: Option<i64>, default: u8, range: std::ops::RangeInclusive<u8>) 
 }
 
 impl ConvertJob {
-    /// Checks that need no pixels, and the defaults: WebP quality 80; AVIF quality 65 at speed 6 with
-    /// the alpha channel at the colour quality. A WebP stores its alpha channel exactly unless told
-    /// otherwise.
+    /// Checks that need no pixels, and the defaults: WebP quality 80, AVIF quality 65. The alpha
+    /// channel of an AVIF has the colour quality; a WebP stores its alpha channel exactly.
     pub fn plan(&self) -> Result<Plan, Stop> {
         if let Some(name) = self.unknown.keys().next() {
             return Err(refused(&format!("unknown_field:{name}")));
@@ -62,21 +62,16 @@ impl ConvertJob {
                 Format::Webp => 80,
             },
         )?;
-        let alpha = quality(
-            self.alpha_quality,
-            match format {
-                Format::Avif => colour,
-                Format::Webp => 100,
-            },
-        )?;
-        let speed = within(self.speed, 6, 1..=10).ok_or_else(|| refused("speed_out_of_range"))?;
+        let alpha = match format {
+            Format::Avif => colour,
+            Format::Webp => 100,
+        };
         let min_saving = within(self.min_saving_percent, 10, 0..=99)
             .ok_or_else(|| refused("min_saving_out_of_range"))?;
         Ok(Plan {
             format,
             quality: f32::from(colour),
             alpha_quality: f32::from(alpha),
-            speed,
             min_saving_percent: u64::from(min_saving),
         })
     }
@@ -449,7 +444,7 @@ fn encode(
             let encoder = ravif::Encoder::new()
                 .with_quality(plan.quality)
                 .with_alpha_quality(plan.alpha_quality)
-                .with_speed(plan.speed)
+                .with_speed(AVIF_SPEED)
                 .with_bit_depth(ravif::BitDepth::Eight)
                 .with_num_threads(Some(1));
             let (width, height) = (width as usize, height as usize);
@@ -540,7 +535,6 @@ mod tests {
                 format: Format::Avif,
                 quality: 65.0,
                 alpha_quality: 65.0,
-                speed: 6,
                 min_saving_percent: 10,
             })
         );
@@ -551,17 +545,12 @@ mod tests {
                 format: Format::Webp,
                 quality: 80.0,
                 alpha_quality: 100.0,
-                speed: 6,
                 min_saving_percent: 10,
             })
         );
         // The alpha channel of an AVIF follows the colour quality unless it is named.
         let named = plan(r#"{"source":"/s","target":"/t","format":"avif","quality":50}"#);
         assert_eq!(named.map(|p| p.alpha_quality), Ok(50.0));
-        let apart = plan(
-            r#"{"source":"/s","target":"/t","format":"avif","quality":50,"alpha_quality":90}"#,
-        );
-        assert_eq!(apart.map(|p| p.alpha_quality), Ok(90.0));
     }
 
     #[test]
@@ -570,7 +559,6 @@ mod tests {
             format: Format::Webp,
             quality: 80.0,
             alpha_quality: 100.0,
-            speed: 6,
             min_saving_percent: percent,
         };
         assert!(saving(10).saves_enough(1000, 900));

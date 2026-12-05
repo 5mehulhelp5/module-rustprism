@@ -384,6 +384,10 @@ fn a_bad_job_list_exits_with_two_and_an_empty_one_gives_no_results() {
     );
     assert_eq!(run_with(&["convert", "--bogus"], "umask 0002", "").0, 2);
     assert_eq!(
+        run_with(&["convert", "--memory-budget", "1000"], "umask 0002", "").0,
+        2
+    );
+    assert_eq!(
         run_with(&[], "umask 0002", r#"{"jobs":[]}"#).0,
         2,
         "a mode is needed"
@@ -455,7 +459,7 @@ fn each_format_is_written_from_a_jpeg_and_from_a_png() {
 }
 
 #[test]
-fn quality_and_speed_have_the_documented_defaults() {
+fn quality_has_the_documented_defaults() {
     let dir = Dir::new();
     let [_, png] = photos(&dir, 96, 64);
     let named = |name: &str, format: &str, edits: &[(&str, i64)]| {
@@ -471,22 +475,13 @@ fn quality_and_speed_have_the_documented_defaults() {
     };
     let webp = named("default.webp", "webp", &[]);
     assert_eq!(webp, named("q80.webp", "webp", &[("quality", 80)]));
-    assert_eq!(webp, named("a100.webp", "webp", &[("alpha_quality", 100)]));
     assert!(webp.len() > named("q50.webp", "webp", &[("quality", 50)]).len());
     assert!(webp.len() < named("q95.webp", "webp", &[("quality", 95)]).len());
 
     let avif = named("default.avif", "avif", &[]);
-    assert_eq!(
-        avif,
-        named(
-            "q65.avif",
-            "avif",
-            &[("quality", 65), ("alpha_quality", 65), ("speed", 6)]
-        )
-    );
+    assert_eq!(avif, named("q65.avif", "avif", &[("quality", 65)]));
     assert!(avif.len() > named("q40.avif", "avif", &[("quality", 40)]).len());
     assert!(avif.len() < named("q90.avif", "avif", &[("quality", 90)]).len());
-    assert_ne!(avif, named("s10.avif", "avif", &[("speed", 10)]));
 }
 
 /// Left third fully transparent, middle third half transparent, right third opaque.
@@ -647,10 +642,8 @@ fn job_fields_that_cannot_be_honoured_are_refused() {
         for (key, value, reason) in [
             ("quality", 0, "quality_out_of_range"),
             ("quality", 101, "quality_out_of_range"),
-            ("alpha_quality", 0, "quality_out_of_range"),
-            ("alpha_quality", 101, "quality_out_of_range"),
-            ("speed", 0, "speed_out_of_range"),
-            ("speed", 11, "speed_out_of_range"),
+            ("alpha_quality", 90, "unknown_field:alpha_quality"),
+            ("speed", 6, "unknown_field:speed"),
         ] {
             let got = results(&[with(job(&jpeg, &target, format), key, json!(value))]);
             assert_eq!(got[0]["status"], "refused", "{format} {key}: {}", got[0]);
@@ -1111,33 +1104,4 @@ fn the_pixel_cap_is_an_option_and_a_copy_wider_than_webp_allows_is_refused() {
     assert_eq!(got[0]["reason"], "output_too_large", "{}", got[0]);
     assert_ne!(got[1]["status"], "refused", "{}", got[1]);
     assert!(!Path::new(&dir.path("wide.webp")).exists());
-}
-
-#[test]
-fn sources_over_their_share_of_the_memory_budget_are_converted_alone_and_keep_input_order() {
-    let dir = Dir::new();
-    let [jpeg, png] = photos(&dir, 320, 240);
-    // 320 x 240 decodes to 230,400 bytes from a JPEG and 307,200 from a PNG, plus the file.
-    let jobs: Vec<Value> = (0..6)
-        .map(|i| {
-            let source = if i % 2 == 0 { &jpeg } else { &png };
-            job(source, &dir.path(&format!("{i}.webp")), "webp")
-        })
-        .collect();
-    let budget = (file_len(&png) + 307_200 + 1000).to_string();
-    let got = results_with(&["--threads", "2", "--memory-budget", &budget], &jobs);
-    for (i, result) in got.iter().enumerate() {
-        assert_eq!(result["status"], "ok", "{result}");
-        assert_eq!(result["target"], dir.path(&format!("{i}.webp")));
-        assert_eq!(decode(&dir.path(&format!("{i}.webp"))).width, 320);
-    }
-    // A file larger than the whole budget is refused.
-    let small = (file_len(&jpeg) - 1).to_string();
-    let got = results_with(
-        &["--memory-budget", &small],
-        &[job(&jpeg, &dir.path("refused.webp"), "webp")],
-    );
-    assert_eq!(got[0]["status"], "refused", "{}", got[0]);
-    assert_eq!(got[0]["reason"], "source_too_large", "{}", got[0]);
-    assert!(!Path::new(&dir.path("refused.webp")).exists());
 }

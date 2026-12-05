@@ -6,7 +6,7 @@ pictures and where the copies go; this program only converts.
 ## Use
 
 ```
-rustprism convert [--threads N] [--max-source-pixels N] [--memory-budget BYTES] < jobs.json
+rustprism convert [--threads N] [--max-source-pixels N] < jobs.json
 rustprism --version
 ```
 
@@ -14,13 +14,12 @@ rustprism --version
 |---|---|---|
 | `--threads N` | every core | worker threads; a number above the cores this process may use is cut to them |
 | `--max-source-pixels N` | 64,000,000 | an original with more pixels (width x height in its header) is refused; a value can lower the cap, not raise it |
-| `--memory-budget BYTES` | 1,073,741,824 | what the originals decoded at the same time may take together |
 
 One job is one copy:
 
 ```json
 {"jobs": [{"source": "/abs/original.jpg", "target": "/abs/copies/original.jpg.avif", "format": "avif",
-  "quality": 65, "alpha_quality": 65, "speed": 6, "min_saving_percent": 10}]}
+  "quality": 65, "min_saving_percent": 10}]}
 ```
 
 | Field | Default | Meaning |
@@ -28,11 +27,9 @@ One job is one copy:
 | `source`, `target` | required | absolute paths; the target folder must exist |
 | `format` | required | `avif` or `webp` |
 | `quality` | AVIF 65, WebP 80 | 1 to 100 |
-| `alpha_quality` | AVIF: the quality; WebP: 100 | 1 to 100, for the alpha channel of a PNG that has one; at 100 a WebP stores it exactly |
-| `speed` | 6 | AVIF only: 1 (slowest, smallest) to 10. A WebP is always written with the library's method 4 |
 | `min_saving_percent` | 10 | 0 to 99: the copy is written only when it is at least this much smaller than the original file |
 
-A copy has the size of its original. An AVIF is 8 bits deep and marked as sRGB; a WebP is lossy. A
+A copy has the size of its original. An AVIF is written at speed 6, 8 bits deep and marked as sRGB, its alpha channel at the colour quality; a WebP is lossy (the library's method 4) and stores an alpha channel exactly. A
 PNG's alpha channel is kept in both, and left out when every pixel is opaque. Result on stdout, one
 entry per job in input order:
 
@@ -57,8 +54,8 @@ colour key or a bit depth other than 8, CMYK JPEGs, JPEGs that are not 8-bit bas
 JPEGs stored as plain RGB, JPEGs without their end marker, `animated` (a PNG with more than one
 frame), `orientation` (an Exif orientation other than upright: a browser turns the original and would
 not turn the copy), `colour_profile` (see below), and originals with more pixels than the cap or a
-file larger than the memory budget (`source_too_large`). Refused in a job: `unsupported_target_format`,
-`quality_out_of_range`, `speed_out_of_range`, `min_saving_out_of_range`, `output_too_large` (a WebP
+file larger than 1 GiB (`source_too_large`). Refused in a job: `unsupported_target_format`,
+`quality_out_of_range`, `min_saving_out_of_range`, `output_too_large` (a WebP
 wider or higher than 16,383 pixels), `path_not_absolute` and `unknown_field:<name>`.
 
 **Colours.** A copy carries no colour profile, so only sRGB originals are converted: no profile at
@@ -127,8 +124,8 @@ header gave stops before it takes memory for the pixels.
 
 Decoding an original is counted as its file plus, per pixel, 3 bytes for a baseline JPEG, 9 for a
 progressive JPEG (the library keeps its coefficients), 4 for a PNG and 6 for a PNG with an alpha
-channel. Measured peaks for 24 million pixels: 71, 139, 70 and 93 MiB. Each of the originals decoded
-at the same time may take the budget divided by the threads, so together they stay inside the budget.
+channel. Measured peaks for 24 million pixels: 71, 139, 70 and 93 MiB. The originals decoded at the same
+time may take 1 GiB together (a fixed budget), each of them that budget divided by the threads.
 An original that needs more than that share is converted after the others, alone; at the default cap
 that is at most 576 MB for one progressive JPEG.
 
