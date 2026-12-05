@@ -32,7 +32,11 @@ class ConfigFilesTest extends TestCase
         $this->assertSame(Factory::class, (string) $types[0]->arguments->argument);
         $this->assertSame('object', (string) $types[0]->arguments->argument->attributes('xsi', true)['type']);
         $this->assertSame(FlushBatch::class, (string) $types[0]->plugin['type']);
-        $this->assertSame([], $di->xpath('/config/preference'), 'the image factory is not replaced for anyone else');
+        $this->assertSame(
+            [],
+            $di->xpath('/config/preference[not(starts-with(@for, "Storeframe\\Rustprism\\"))]'),
+            'the image factory is not replaced for anyone else, and no class of another module is'
+        );
         $this->assertCount(1, $di->xpath('//plugin'));
         $this->assertTrue(is_subclass_of(Factory::class, FrameworkFactory::class));
     }
@@ -57,7 +61,7 @@ class ConfigFilesTest extends TestCase
     {
         $items = $this->xml('etc/di.xml')->xpath('//argument[@name="commands"]/item');
 
-        $this->assertCount(1, $items);
+        $this->assertCount(2, $items);
         $this->assertSame(Status::class, (string) $items[0]);
     }
 

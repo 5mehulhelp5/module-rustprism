@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <preference for="Storeframe\Rustprism\Api\WorkListInterface" type="Storeframe\Rustprism\Model\WorkList"/>
     <type name="Magento\MediaStorage\Service\ImageResize">
         <arguments>
             <argument name="imageFactory" xsi:type="object">Storeframe\Rustprism\Model\Image\Factory</argument>
@@ -10,6 +11,7 @@
         <arguments>
             <argument name="commands" xsi:type="array">
                 <item name="storeframe_rustprism_status" xsi:type="object">Storeframe\Rustprism\Console\Command\Status</item>
+                <item name="storeframe_rustprism_convert" xsi:type="object">Storeframe\Rustprism\Console\Command\Convert</item>
             </argument>
         </arguments>
     </type>
@@ -18,6 +20,14 @@
             <argument name="readiness" xsi:type="object">Storeframe\Rustprism\Model\Readiness\Proxy</argument>
             <argument name="binary" xsi:type="object">Storeframe\Rustprism\Model\Binary\Proxy</argument>
             <argument name="lastRun" xsi:type="object">Storeframe\Rustprism\Model\LastRun\Proxy</argument>
+            <argument name="report" xsi:type="object">Storeframe\Rustprism\Model\Copy\Report\Proxy</argument>
+        </arguments>
+    </type>
+    <type name="Storeframe\Rustprism\Console\Command\Convert">
+        <arguments>
+            <argument name="discovery" xsi:type="object">Storeframe\Rustprism\Model\Copy\Discovery\Proxy</argument>
+            <argument name="run" xsi:type="object">Storeframe\Rustprism\Model\Copy\Run\Proxy</argument>
+            <argument name="report" xsi:type="object">Storeframe\Rustprism\Model\Copy\Report\Proxy</argument>
         </arguments>
     </type>
 </config>

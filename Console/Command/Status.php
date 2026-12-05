@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Console\Command;
 
 use Storeframe\Rustprism\Model\Binary;
+use Storeframe\Rustprism\Model\Copy\Report;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
 use Symfony\Component\Console\Command\Command;
@@ -11,10 +12,11 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * bin/magento rustprism:status — the binary check, the setting, the storage, adapter and plugin checks, and
- * the counts of the last process that handed pictures to the program. Read-only.
- * Exit code 1 when the setting is on and a check fails (the framework then draws every picture);
- * 0 otherwise, also while switched off.
+ * bin/magento rustprism:status — the binary check, the setting, the storage, adapter and plugin checks, the
+ * counts of the last process that handed pictures to the program, and the AVIF and WebP copies: what is
+ * switched on, whether copies can be made, the work list in numbers and the last run. Read-only.
+ * Exit code 1 when a setting is on and a check it needs fails (resizing: the framework then draws every
+ * picture; copies: none are made); 0 otherwise, also while switched off.
  */
 class Status extends Command
 {
@@ -22,11 +24,13 @@ class Status extends Command
      * @param Readiness $readiness
      * @param Binary $binary
      * @param LastRun $lastRun
+     * @param Report $report
      */
     public function __construct(
         private readonly Readiness $readiness,
         private readonly Binary $binary,
-        private readonly LastRun $lastRun
+        private readonly LastRun $lastRun,
+        private readonly Report $report
     ) {
         parent::__construct();
     }
@@ -37,7 +41,7 @@ class Status extends Command
     protected function configure(): void
     {
         $this->setName('rustprism:status')
-            ->setDescription('Show the rustprism binary check, the setting and the last resize run');
+            ->setDescription('Show the rustprism binary check, the settings, the last resize run and the copies');
         parent::configure();
     }
 
@@ -77,7 +81,14 @@ class Status extends Command
             $output->writeln('result:        ACTIVE: the program draws JPEG and PNG product pictures');
         }
         $output->writeln('last run:      ' . $this->lastRun());
-        return $enabled && $failed ? Command::FAILURE : Command::SUCCESS;
+        $copiesFailing = false;
+        try {
+            $output->writeln($this->report->lines());
+            $copiesFailing = $this->report->failing();
+        } catch (\Throwable $e) {
+            $output->writeln('compression:   unavailable: ' . $e->getMessage());
+        }
+        return ($enabled && $failed) || $copiesFailing ? Command::FAILURE : Command::SUCCESS;
     }
 
     /**

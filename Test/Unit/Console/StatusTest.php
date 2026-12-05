@@ -6,6 +6,7 @@ namespace Storeframe\Rustprism\Test\Unit\Console;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Console\Command\Status;
 use Storeframe\Rustprism\Model\Binary;
+use Storeframe\Rustprism\Model\Copy\Report;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -33,7 +34,7 @@ class StatusTest extends TestCase
         $binary->method('version')->willReturn($state['version'] ?? null);
         $lastRun = $this->createStub(LastRun::class);
         $lastRun->method('read')->willReturn($state['lastRun'] ?? null);
-        $tester = new CommandTester(new Status($readiness, $binary, $lastRun));
+        $tester = new CommandTester(new Status($readiness, $binary, $lastRun, $this->createStub(Report::class)));
         $tester->execute([]);
         return $tester;
     }
@@ -43,7 +44,8 @@ class StatusTest extends TestCase
         $command = new Status(
             $this->createStub(Readiness::class),
             $this->createStub(Binary::class),
-            $this->createStub(LastRun::class)
+            $this->createStub(LastRun::class),
+            $this->createStub(Report::class)
         );
 
         $this->assertSame('rustprism:status', $command->getName());
@@ -74,7 +76,7 @@ class StatusTest extends TestCase
         $binary = $this->createStub(Binary::class);
         $binary->method('path')->willReturn('/module/bin/rustprism-x86_64');
         $binary->method('version')->willThrowException(new \Error('Call to undefined function proc_open()'));
-        $tester = new CommandTester(new Status($readiness, $binary, $this->createStub(LastRun::class)));
+        $tester = new CommandTester(new Status($readiness, $binary, $this->createStub(LastRun::class), $this->createStub(Report::class)));
 
         $tester->execute([]);
 
@@ -147,5 +149,53 @@ class StatusTest extends TestCase
         $adapter = $this->show(['adapter' => 'the configured image adapter is "IMAGEMAGICK", not GD2']);
         $this->assertStringContainsString('image adapter: the configured image adapter is', $adapter->getDisplay());
         $this->assertSame(1, $adapter->getStatusCode());
+    }
+
+    public function testTheCopiesAreReportedAfterTheResizeLines(): void
+    {
+        $report = $this->createStub(Report::class);
+        $report->method('lines')->willReturn(['compression:   off', 'conversion:    OFF: no copies are made']);
+        $tester = new CommandTester(new Status(
+            $this->createStub(Readiness::class),
+            $this->createStub(Binary::class),
+            $this->createStub(LastRun::class),
+            $report
+        ));
+
+        $this->assertSame(0, $tester->execute([]));
+        $this->assertStringEndsWith(
+            "last run:      none recorded\ncompression:   off\nconversion:    OFF: no copies are made\n",
+            $tester->getDisplay()
+        );
+    }
+
+    public function testCopiesThatAreSwitchedOnAndCannotBeMadeAreAProblem(): void
+    {
+        $report = $this->createStub(Report::class);
+        $report->method('lines')->willReturn(['conversion:    NOT READY: no format is chosen']);
+        $report->method('failing')->willReturn(true);
+        $tester = new CommandTester(new Status(
+            $this->createStub(Readiness::class),
+            $this->createStub(Binary::class),
+            $this->createStub(LastRun::class),
+            $report
+        ));
+
+        $this->assertSame(1, $tester->execute([]));
+    }
+
+    public function testAReportThatFailsDoesNotTakeTheStatusWithIt(): void
+    {
+        $report = $this->createStub(Report::class);
+        $report->method('lines')->willThrowException(new \RuntimeException('no table'));
+        $tester = new CommandTester(new Status(
+            $this->createStub(Readiness::class),
+            $this->createStub(Binary::class),
+            $this->createStub(LastRun::class),
+            $report
+        ));
+
+        $this->assertSame(0, $tester->execute([]));
+        $this->assertStringContainsString('compression:   unavailable: no table', $tester->getDisplay());
     }
 }
