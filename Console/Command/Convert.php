@@ -92,7 +92,7 @@ class Convert extends Command
             return Command::FAILURE;
         }
         if ($this->report->failing() || !$this->report->enabled()) {
-            $output->writeln($this->report->lines()[1]);
+            $output->writeln($this->report->conversion());
             return Command::FAILURE;
         }
         $formats = $format === null ? null : [(string) $format];

@@ -75,9 +75,7 @@ class Report
             . ($quality === [] ? '' : ', quality: ' . implode(', ', $quality))
             . ', threads: '
             . ($threads > 0 ? $threads : $this->cores->half() . ' (half of ' . $this->cores->count() . ' cores)');
-        $problem = $this->conditions->problem();
-        $lines[] = 'conversion:    ' . (!$enabled ? 'OFF: no copies are made' : ($problem === null
-            ? 'READY: a background job makes copies every five minutes' : 'NOT READY: ' . $problem));
+        $lines[] = $this->conversion();
         $lines[] = 'page output:   ' . ($this->settings->outputEnabled() ? 'on' : 'off') . ' ('
             . Settings::XML_PATH_OUTPUT_ENABLED . ', as set for the default store)'
             . ', pictures seen in pages are added: ' . ($this->settings->queueFromPages() ? 'yes' : 'no');
@@ -96,6 +94,21 @@ class Report
             ? 'last emptied ' . gmdate('c', $emptied)
             : 'no emptying seen yet: copies whose original changed or is gone stay on disk until one is');
         return $lines;
+    }
+
+    /**
+     * The status line that says whether copies are made: `OFF`, `READY` or `NOT READY` with the reason.
+     *
+     * @return string
+     */
+    public function conversion(): string
+    {
+        if (!$this->settings->enabled()) {
+            return 'conversion:    OFF: no copies are made';
+        }
+        $problem = $this->conditions->problem();
+        return 'conversion:    ' . ($problem === null
+            ? 'READY: a background job makes copies every five minutes' : 'NOT READY: ' . $problem);
     }
 
     /**

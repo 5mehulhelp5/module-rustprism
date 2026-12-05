@@ -46,7 +46,7 @@ class ConvertTest extends TestCase
         $report = $this->createStub(Report::class);
         $report->method('enabled')->willReturn($state['enabled'] ?? true);
         $report->method('failing')->willReturn($state['failing'] ?? false);
-        $report->method('lines')->willReturn(['compression: …', 'conversion:    ' . ($state['conversion'] ?? 'READY')]);
+        $report->method('conversion')->willReturn('conversion:    ' . ($state['conversion'] ?? 'READY'));
         $report->method('summary')->willReturnCallback(static fn (array $result): string => 'summary of ' . $result['status']);
         return new CommandTester(new Convert($discovery, $run, $report));
     }

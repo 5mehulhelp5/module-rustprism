@@ -13,8 +13,9 @@ use Storeframe\Rustprism\Model\ResourceModel\WorkList;
  *
  * A changed original (another size or modification time than its row holds) makes its row `new` again.
  * From that moment pages stop naming the copy, and the file stays where it is until a new copy takes
- * its name. An original that is gone only gets its row marked `gone`; a row that never had a copy file
- * is simply removed. No copy file is removed here.
+ * its name. So does a finished row whose copy file is not there any more. An original that is gone
+ * only gets its row marked `gone`, and is queued again when it comes back; a row that never had a copy
+ * file is simply removed. No copy file is removed here.
  */
 class SourceCheck
 {
@@ -56,7 +57,7 @@ class SourceCheck
     }
 
     /**
-     * Looks again at the originals of decided rows that were last looked at before a time.
+     * Looks again at the originals of decided and of gone rows that were last looked at before a time.
      *
      * @param int $before unix time
      * @param int $limit rows at most
@@ -67,7 +68,8 @@ class SourceCheck
         $now = (int) $this->clock->now();
         $found = ['checked' => 0, 'changed' => 0, 'gone' => 0];
         $unchanged = [];
-        $states = [WorkListInterface::STATE_DONE, WorkListInterface::STATE_SKIPPED, WorkListInterface::STATE_FAILED];
+        $states = [WorkListInterface::STATE_DONE, WorkListInterface::STATE_SKIPPED, WorkListInterface::STATE_FAILED,
+            WorkListInterface::STATE_GONE];
         foreach ($this->resource->checkedBefore($states, $before, $limit) as $row) {
             $found['checked']++;
             $done = $row['state'] === WorkListInterface::STATE_DONE;
@@ -79,7 +81,7 @@ class SourceCheck
             }
             $hasCopy = !$done || $this->locator->hasCopy((string) $row['path'], (string) $row['format']);
             $same = $source['size'] === (int) $row['source_size'] && $source['mtime'] === (int) $row['source_mtime'];
-            if ($hasCopy && $same) {
+            if ($hasCopy && $same && $row['state'] !== WorkListInterface::STATE_GONE) {
                 $unchanged[] = (int) $row['copy_id'];
                 continue;
             }

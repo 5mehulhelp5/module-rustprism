@@ -3,8 +3,8 @@
  *
  * A page offers a copy of a picture as `<picture data-rustprism><source …><img …></picture>`. While
  * the sources are there, the browser shows a source and not what the image's own `src` and `srcset`
- * say. So when other code changes `src` or `srcset` of such an image (a colour swatch that swaps the
- * product picture, a gallery, a lazy loader), the sources are removed and the image shows what that
+ * say. So when other code changes `src` or `srcset` of such an image (an option picker that swaps
+ * the product picture, a gallery, a lazy loader), the sources are removed and the image shows what that
  * code set. The same is done when a copy cannot be loaded: the original is shown.
  *
  * One observer on the document, for attribute changes of `src` and `srcset` only; pictures added to the

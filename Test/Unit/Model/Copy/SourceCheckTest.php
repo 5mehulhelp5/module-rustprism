@@ -162,11 +162,24 @@ class SourceCheckTest extends TestCase
         $this->assertSame(500, $this->kit->table->row('wysiwyg/later.jpg')['checked_at']);
     }
 
-    public function testNewAndGoneRowsAreNotLookedAtHere(): void
+    public function testNewRowsAreNotLookedAtHere(): void
     {
         $this->kit->picture('wysiwyg/new.jpg');
-        $this->kit->table->seed('wysiwyg/gone.jpg', 'webp', ['state' => 'gone', 'copy_stale_at' => 5]);
 
         $this->assertSame(['checked' => 0, 'changed' => 0, 'gone' => 0], $this->kit->sourceCheck()->recheck(1_990_000, 10));
+    }
+
+    public function testAGoneOriginalThatCameBackIsQueuedAgainAndOneThatDidNotStaysGone(): void
+    {
+        $this->kit->picture('wysiwyg/back.jpg', 'webp', ['state' => 'gone', 'copy_stale_at' => 1_500_000]);
+        $this->kit->table->seed('wysiwyg/away.jpg', 'webp', ['state' => 'gone', 'copy_stale_at' => 1_500_000]);
+
+        $found = $this->kit->sourceCheck()->recheck(1_990_000, 10);
+
+        $this->assertSame(['checked' => 2, 'changed' => 1, 'gone' => 1], $found);
+        $back = $this->kit->table->row('wysiwyg/back.jpg');
+        $this->assertSame(['new', 1_500_000, 11], [$back['state'], $back['copy_stale_at'], $back['source_size']]);
+        $away = $this->kit->table->row('wysiwyg/away.jpg');
+        $this->assertSame(['gone', 1_500_000, 2_000_000], [$away['state'], $away['copy_stale_at'], $away['checked_at']]);
     }
 }
