@@ -10,6 +10,7 @@ use Storeframe\Rustprism\Model\Batch;
 use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
+use Storeframe\Rustprism\Model\SourceLimit;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreFactory;
 use Storeframe\Rustprism\Test\Unit\Fixture\InterceptedAdapter;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
@@ -76,7 +77,7 @@ class BatchTest extends TestCase
         $this->sandbox->remove();
     }
 
-    private function batch(Binary $binary, int $threads = 0): Batch
+    private function batch(Binary $binary, int $threads = 0, ?SourceLimit $sourceLimit = null): Batch
     {
         $readiness = $this->createStub(Readiness::class);
         $readiness->method('threads')->willReturn($threads);
@@ -96,7 +97,14 @@ class BatchTest extends TestCase
                 $this->logged[] = $level . ': ' . $message;
             }
         };
-        return new Batch($binary, $this->core, $readiness, new LastRun($this->sandbox->filesystem()), $logger);
+        return new Batch(
+            $binary,
+            $this->core,
+            $readiness,
+            new LastRun($this->sandbox->filesystem()),
+            $logger,
+            $sourceLimit ?? new SourceLimit('-1')
+        );
     }
 
     /**
@@ -181,6 +189,17 @@ class BatchTest extends TestCase
         $this->batch->flush();
 
         $this->assertSame(['--threads', '3'], $this->sandbox->lastArgs());
+    }
+
+    public function testTheProgramGetsThePixelCapTheFrameworkWouldApply(): void
+    {
+        $limit = new SourceLimit('512M', 100 * 1024 * 1024);
+        $this->batch = $this->batch($this->sandbox->binary(), 0, $limit);
+        $this->record('a.jpg', 'small');
+
+        $this->batch->flush();
+
+        $this->assertSame(['--max-source-pixels', (string) $limit->pixels()], $this->sandbox->lastArgs());
     }
 
     public function testFoldersAreMadeBeforeTheProgramRunsAndFilesGetTheModeOfAFrameworkMadeFile(): void

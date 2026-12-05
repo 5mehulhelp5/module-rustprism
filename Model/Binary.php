@@ -139,14 +139,16 @@ class Binary
      * Hands a job list to the binary on its standard input (no shell) and returns what it answered.
      *
      * $jobs is the program's job list: one entry per original with `source` and its `sizes`.
-     * $threads 0 lets the program use every core.
+     * $threads 0 lets the program use every core. $maxSourcePixels lowers the program's cap on the
+     * pixels of an original (Model/SourceLimit); null leaves the program's own.
      *
      * @param array $jobs
      * @param int $threads
+     * @param int|null $maxSourcePixels
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      * @throws \JsonException when a path cannot be written as JSON
      */
-    public function draw(array $jobs, int $threads = 0): array
+    public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null): array
     {
         $sizes = 0;
         foreach ($jobs as $job) {
@@ -154,6 +156,9 @@ class Binary
         }
         $input = json_encode(['jobs' => $jobs], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         $args = $threads > 0 ? ['--threads', (string) $threads] : [];
+        if ($maxSourcePixels !== null) {
+            array_push($args, '--max-source-pixels', (string) max(0, $maxSourcePixels));
+        }
         return $this->run($args, self::DRAW_TIMEOUT + self::DRAW_TIMEOUT_PER_SIZE * $sizes, $input);
     }
 

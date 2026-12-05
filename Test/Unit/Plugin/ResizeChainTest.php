@@ -15,6 +15,7 @@ use Storeframe\Rustprism\Model\Image\Factory;
 use Storeframe\Rustprism\Model\Image\RecordingImage;
 use Storeframe\Rustprism\Model\LastRun;
 use Storeframe\Rustprism\Model\Readiness;
+use Storeframe\Rustprism\Model\SourceLimit;
 use Storeframe\Rustprism\Plugin\FlushBatch;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreFactory;
 use Storeframe\Rustprism\Test\Unit\Fixture\CoreLikeResize;
@@ -82,7 +83,14 @@ class ResizeChainTest extends TestCase
         $filesystem = $this->sandbox->filesystem();
         $readiness = $this->createStub(Readiness::class);
         $readiness->method('ready')->willReturnCallback(fn (): bool => $binary->problem() === null);
-        $batch = new Batch($binary, $this->core, $readiness, new LastRun($filesystem), new NullLogger());
+        $batch = new Batch(
+            $binary,
+            $this->core,
+            $readiness,
+            new LastRun($filesystem),
+            new NullLogger(),
+            new SourceLimit('-1')
+        );
         $core = $this->core;
         $objectManager = new FakeObjectManager([
             Image::class => static fn (array $arguments) => $core->create($arguments['fileName']),

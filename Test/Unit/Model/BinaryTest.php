@@ -129,6 +129,20 @@ class BinaryTest extends TestCase
         $this->assertSame(['--threads', '3'], $this->sandbox->lastArgs());
     }
 
+    public function testAPixelCapIsPassedOnlyWhenGiven(): void
+    {
+        $binary = $this->sandbox->binary();
+
+        $binary->draw([], 0, 1234567);
+        $this->assertSame(['--max-source-pixels', '1234567'], $this->sandbox->lastArgs());
+
+        $binary->draw([], 2, 0);
+        $this->assertSame(['--threads', '2', '--max-source-pixels', '0'], $this->sandbox->lastArgs());
+
+        $binary->draw([], 0, null);
+        $this->assertSame([], $this->sandbox->lastArgs());
+    }
+
     public function testAnErrorExitIsReturnedWithItsMessage(): void
     {
         $binary = $this->sandbox->binary();

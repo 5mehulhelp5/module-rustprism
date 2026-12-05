@@ -24,6 +24,7 @@ with glibc 2.34 or newer, and the GD2 image adapter (Magento's default).
 | `Model/Image/Adapter.php` | an image adapter that draws nothing; its `save()` is called for every file the program made |
 | `Model/Binary.php` | finds the binary for the host, checks its sha256 pin and exact version, runs it without a shell |
 | `Model/Readiness.php` | the conditions below |
+| `Model/SourceLimit.php` | the pixel cap for an original, computed the way the GD adapter decides to refuse a file |
 | `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
 
 Other modules keep working without being named or detected:
@@ -50,6 +51,7 @@ draws it, in the same run, and nothing else changes:
 | media files are plain files on the local file system (no database storage, no other storage driver) | every picture by the framework |
 | the configured image adapter is GD2 | every picture by the framework |
 | the original is a JPEG or a PNG by its content | that original by the framework |
+| the original has no more pixels than the GD adapter would open under PHP's `memory_limit`, and no more than 64 million | that original by the framework, which reports a file it refuses in its own words |
 | the size is a plain resize to a width and a height, without a watermark | that size by the framework |
 | the program drew it and the file is there afterwards | that size by the framework, with the calls that were recorded, in their order |
 

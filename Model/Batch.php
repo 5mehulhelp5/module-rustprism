@@ -53,13 +53,15 @@ class Batch
      * @param Readiness $readiness
      * @param LastRun $lastRun
      * @param LoggerInterface $logger
+     * @param SourceLimit $sourceLimit
      */
     public function __construct(
         private readonly Binary $binary,
         private readonly ImageFactory $imageFactory,
         private readonly Readiness $readiness,
         private readonly LastRun $lastRun,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly SourceLimit $sourceLimit
     ) {
     }
 
@@ -270,7 +272,7 @@ class Batch
     private function ask(array $list, array $order, array $jobs, array &$counts): ?array
     {
         try {
-            $answer = $this->binary->draw($list, $this->readiness->threads());
+            $answer = $this->binary->draw($list, $this->readiness->threads(), $this->sourceLimit->pixels());
         } catch (\Exception $e) {
             $this->logger->warning('rustprism: the program could not be run, the framework draws: ' . $e->getMessage());
             return null;
