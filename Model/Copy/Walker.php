@@ -13,7 +13,9 @@ use Magento\Framework\Filesystem\Directory\WriteInterface;
  *
  * Folders are read one at a time, in the order of their names, so the memory in use does not grow
  * with the number of pictures and a walk can go on after any picture it stopped at. Each entry is
- * looked at once (one `stat`, through the directory's driver). The copy folder, Magento's temporary and import folders and the
+ * looked at once (one `stat`, through the directory's driver). A folder below the media directory
+ * that holds a `.htaccess` file is somebody's private folder and is not entered either: its pictures
+ * must not get copies that the web server hands out. The copy folder, Magento's temporary and import folders and the
  * folders the web server does not hand out are never entered (Model/Copy/Locator), and neither is a
  * folder that is a link: its pictures are found where they really are, and a link that leads back up
  * never ends.
@@ -29,6 +31,9 @@ class Walker
     private const TYPE_MASK = 0170000;
     private const TYPE_FOLDER = 0040000;
     private const TYPE_FILE = 0100000;
+
+    /** A folder with a file of this name keeps its own rules for the web server. */
+    private const PRIVATE_MARK = '.htaccess';
 
     /**
      * @param Filesystem $filesystem
@@ -59,6 +64,11 @@ class Walker
             if (!$this->locator->plain($start) || $this->locator->excluded($start)) {
                 return;
             }
+            for ($up = dirname($start); $up !== '.'; $up = dirname($up)) {
+                if ($this->locator->stat($up . '/' . self::PRIVATE_MARK) !== null) {
+                    return;
+                }
+            }
             $file = $this->locator->eligible($start) ? $this->locator->stat($start) : null;
             if ($file !== null) {
                 yield $start => $file;
@@ -88,7 +98,11 @@ class Walker
     {
         $driver = $media->getDriver();
         $prefix = $folder === '' ? '' : $folder . '/';
-        foreach ($this->entries($media, $folder) as $name) {
+        $names = $this->entries($media, $folder);
+        if ($folder !== '' && in_array(self::PRIVATE_MARK, $names, true)) {
+            return;
+        }
+        foreach ($names as $name) {
             $behind = null;
             if ($trail !== null) {
                 $order = strcmp($name, $trail[0]);

@@ -100,6 +100,25 @@ class WalkerTest extends TestCase
         }
     }
 
+    public function testAFolderWithItsOwnRulesForTheWebServerIsNotEntered(): void
+    {
+        $this->kit->picture('wysiwyg/x.jpg');
+        $this->kit->picture('private/a.jpg');
+        $this->kit->picture('private/deeper/b.jpg');
+        $this->kit->picture('wysiwyg/vault/c.jpg');
+        $this->kit->sandbox->media('private/.htaccess', 'Require all denied');
+        $this->kit->sandbox->media('wysiwyg/vault/.htaccess', '');
+        $this->kit->sandbox->media('.htaccess', 'the media directory has one of its own');
+        $this->kit->picture('top.jpg');
+
+        $this->assertSame(['top.jpg', 'wysiwyg/x.jpg'], $this->walk());
+        $this->assertSame([], $this->walk('private'));
+        $this->assertSame([], $this->walk('private/deeper'));
+        $this->assertSame([], $this->walk('private/deeper/b.jpg'));
+        $this->assertSame([], $this->walk('wysiwyg/vault/c.jpg'));
+        $this->assertSame(['wysiwyg/x.jpg'], $this->walk('wysiwyg'));
+    }
+
     public function testAWalkGoesOnBehindThePictureAnEarlierOneStoppedAt(): void
     {
         $pictures = $this->tree();
