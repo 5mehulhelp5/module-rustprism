@@ -1,7 +1,7 @@
 #!/bin/sh
 # Release builds of the two binaries from this source and lock file, in the capped cargo container
 # (dev/cargo.sh). Linked against glibc, not musl: musl's allocator is slow under many threads. The
-# toolchain image is Debian 12, so the binaries need glibc 2.36 or newer on the host.
+# binaries need glibc 2.34 or newer on the host (the newest symbol version they import).
 # Writes <out>/rustprism-x86_64 and <out>/rustprism-aarch64, each with a .sha256.
 # usage: dev/release.sh <out-dir>
 set -eu
