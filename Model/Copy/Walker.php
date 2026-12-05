@@ -148,6 +148,9 @@ class Walker
     /**
      * Cleans one folder of the copy folder; true when nothing is left in it.
      *
+     * The folder of the originals is read once and every copy is looked up in its names, so a copy
+     * that has its original costs no look at the file system of its own.
+     *
      * @param WriteInterface $media
      * @param string $root
      * @param string $folder media-relative, inside the copy folder
@@ -158,9 +161,16 @@ class Walker
     private function cleanFolder(WriteInterface $media, string $root, string $folder, int $depth, int &$removed): bool
     {
         $driver = $media->getDriver();
+        $originals = $this->originals($media, $root, (string) substr($folder, strlen(Settings::COPY_FOLDER) + 1));
         $left = 0;
         foreach ($this->entries($media, $folder) as $name) {
             $path = $folder . '/' . $name;
+            $dot = strrpos($name, '.');
+            $copy = $dot !== false && in_array(substr($name, $dot + 1), Settings::FORMATS, true);
+            if ($copy && ($originals === null || isset($originals[substr($name, 0, $dot)]))) {
+                $left++;
+                continue;
+            }
             try {
                 $stat = $driver->stat($root . '/' . $path);
                 $type = (int) $stat['mode'] & self::TYPE_MASK;
@@ -170,7 +180,7 @@ class Walker
                         $driver->deleteDirectory($root . '/' . $path);
                         continue;
                     }
-                } elseif ($type === self::TYPE_FILE && $this->obsolete($path, $name, (int) $stat['mtime'])) {
+                } elseif ($type === self::TYPE_FILE && ($copy || $this->leftover($name, (int) $stat['mtime']))) {
                     $driver->deleteFile($root . '/' . $path);
                     $removed++;
                     continue;
@@ -186,22 +196,42 @@ class Walker
     }
 
     /**
-     * Whether a file of the copy folder can go.
+     * The names in a folder of originals, as keys; none when the folder is gone, and null when it is
+     * there and cannot be read (nothing is known about its pictures then).
      *
-     * It can when it is a copy or marker without its original, or an old temporary file of the program.
+     * @param WriteInterface $media
+     * @param string $root
+     * @param string $folder media-relative; '' for the media directory itself
+     * @return array<string, int>|null
+     */
+    private function originals(WriteInterface $media, string $root, string $folder): ?array
+    {
+        $driver = $media->getDriver();
+        $absolute = $folder === '' ? $root : $root . '/' . $folder;
+        try {
+            $names = [];
+            foreach ($driver->readDirectory($absolute) as $path) {
+                $names[substr((string) $path, (int) strrpos((string) $path, '/') + 1)] = 1;
+            }
+            return $names;
+        } catch (\Throwable $e) {
+            try {
+                return $driver->isExists($absolute) ? null : [];
+            } catch (\Throwable $e) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Whether a file of the copy folder is a temporary file the program left more than an hour ago.
      *
-     * @param string $path media-relative path of the file
-     * @param string $name its name
+     * @param string $name
      * @param int $mtime
      * @return bool
      */
-    private function obsolete(string $path, string $name, int $mtime): bool
+    private function leftover(string $name, int $mtime): bool
     {
-        $dot = strrpos($path, '.');
-        if ($dot !== false && in_array(substr($path, $dot + 1), Settings::FORMATS, true)) {
-            $original = substr($path, strlen(Settings::COPY_FOLDER) + 1, $dot - strlen(Settings::COPY_FOLDER) - 1);
-            return $this->locator->stat($original) === null;
-        }
         return preg_match('/^\..+\.\d+-\d+\.tmp$/', $name) === 1 && $mtime < time() - self::LEFTOVER_AFTER;
     }
 

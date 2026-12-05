@@ -179,6 +179,40 @@ class WalkerTest extends TestCase
         $this->assertSame(0, $this->kit->walker->clean(), 'a second pass finds nothing');
     }
 
+    public function testCopiesAreKeptWhileTheFolderOfTheirOriginalsCannotBeRead(): void
+    {
+        $this->kit->picture('locked/a.jpg');
+        $copy = $this->kit->writeCopy('locked/a.jpg');
+        $orphan = $this->kit->writeCopy('locked/gone.jpg');
+        chmod($this->kit->sandbox->root . '/media/locked', 0000);
+        try {
+            $removed = $this->kit->walker->clean();
+        } finally {
+            chmod($this->kit->sandbox->root . '/media/locked', 0777);
+        }
+
+        $this->assertSame(0, $removed);
+        $this->assertFileExists($copy);
+        $this->assertFileExists($orphan, 'nothing is known about its original, so it stays');
+        $this->assertSame(1, $this->kit->walker->clean(), 'once the folder can be read again');
+        $this->assertFileExists($copy);
+    }
+
+    public function testTheCopiesOfAFolderOfOriginalsThatIsGoneAllGo(): void
+    {
+        $this->kit->picture('wysiwyg/kept.jpg');
+        $this->kit->writeCopy('wysiwyg/kept.jpg');
+        for ($n = 0; $n < 30; $n++) {
+            $this->kit->writeCopy('gone/deep/' . $n . '.jpg');
+            $this->kit->writeCopy('gone/deep/' . $n . '.jpg', 'avif', '');
+        }
+
+        $this->assertSame(60, $this->kit->walker->clean());
+
+        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism/gone');
+        $this->assertFileExists($this->kit->copy('wysiwyg/kept.jpg'));
+    }
+
     public function testWithoutACopyFolderThereIsNothingToClear(): void
     {
         $this->assertSame(0, $this->kit->walker->clean());
