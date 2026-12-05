@@ -78,8 +78,12 @@ class BatchTest extends TestCase
         $this->sandbox->remove();
     }
 
-    private function batch(Binary $binary, int $threads = 0, ?SourceLimit $sourceLimit = null): Batch
-    {
+    private function batch(
+        Binary $binary,
+        int $threads = 0,
+        ?SourceLimit $sourceLimit = null,
+        bool $request = false
+    ): Batch {
         $readiness = $this->createStub(Readiness::class);
         $readiness->method('threads')->willReturn($threads);
         $logger = new class ($this->logged) extends AbstractLogger {
@@ -104,7 +108,8 @@ class BatchTest extends TestCase
             $readiness,
             new LastRun(new VarFile($this->sandbox->filesystem())),
             $logger,
-            $sourceLimit ?? new SourceLimit('-1')
+            $sourceLimit ?? new SourceLimit('-1'),
+            $request
         );
     }
 
@@ -186,6 +191,31 @@ class BatchTest extends TestCase
     {
         $this->batch = $this->batch($this->sandbox->binary(), 3);
         $this->record('a.jpg', 'small');
+
+        $this->batch->flush();
+
+        $this->assertSame(['--threads', '3'], $this->sandbox->lastArgs());
+    }
+
+    public function testForARequestTheThreadsAreAsManyAsTheSizesAndAtMostFour(): void
+    {
+        $this->batch = $this->batch($this->sandbox->binary(), 0, null, true);
+        $this->record('a.jpg', 'one');
+        $this->record('a.jpg', 'two');
+        $this->batch->flush();
+        $this->assertSame(['--threads', '2'], $this->sandbox->lastArgs());
+
+        foreach (['p', 'q', 'r', 's', 't', 'u'] as $folder) {
+            $this->record('b.jpg', $folder);
+        }
+        $this->batch->flush();
+        $this->assertSame(['--threads', '4'], $this->sandbox->lastArgs());
+    }
+
+    public function testForARequestASetThreadCountStillCounts(): void
+    {
+        $this->batch = $this->batch($this->sandbox->binary(), 3, null, true);
+        $this->record('a.jpg', 'one');
 
         $this->batch->flush();
 

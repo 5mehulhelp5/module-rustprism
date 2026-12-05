@@ -26,6 +26,9 @@ use Storeframe\Rustprism\Model\Image\Adapter;
  */
 class Batch
 {
+    /** The most threads the program gets for a web request when no number is set. */
+    private const REQUEST_THREADS = 4;
+
     /**
      * @var array<int, array{original:int, source:string, target:string, width:int, height:int,
      *     adapter:Adapter, calls:array<int, array{0:string, 1:array}>}>
@@ -299,6 +302,26 @@ class Batch
     }
 
     /**
+     * The threads the program is asked for; 0 lets it use every core.
+     *
+     * A set number counts everywhere. Without one the command line gets every core, and a web request
+     * gets one thread per size, at most REQUEST_THREADS: many requests for missing pictures can arrive
+     * at once, each starts its own program, and each must stay a small load. The program itself never
+     * starts more threads than the cores it may use.
+     *
+     * @param int $sizes
+     * @return int
+     */
+    private function threads(int $sizes): int
+    {
+        $set = $this->readiness->threads();
+        if ($set > 0 || !$this->request) {
+            return $set;
+        }
+        return max(1, min($sizes, self::REQUEST_THREADS));
+    }
+
+    /**
      * Runs the program and returns its results, one per size in the order asked.
      *
      * @param array $list the program's job list
@@ -311,7 +334,7 @@ class Batch
     {
         $answer = $this->binary->draw(
             $list,
-            $this->readiness->threads(),
+            $this->threads(count($order)),
             $this->sourceLimit->pixels(),
             $this->request
         );

@@ -64,7 +64,7 @@ class Status extends Command
             . ' (accepted: ' . Binary::ACCEPTED_VERSION . ')');
         $output->writeln('binary check:  ' . ($problems['binary check: '] ?? 'ok'));
         $output->writeln('setting:       ' . ($enabled ? 'on' : 'off') . ' (' . Readiness::XML_PATH_ENABLED . ')'
-            . ', threads: ' . ($threads > 0 ? $threads : 'all cores'));
+            . ', threads: ' . ($threads > 0 ? $threads : 'all cores, a web request at most 4'));
         $output->writeln('storage:       ' . ($problems['storage:      '] ?? 'ok'));
         $output->writeln('image adapter: ' . ($problems['image adapter:'] ?? 'ok'));
         $output->writeln('image object:  ' . ($problems['image object: '] ?? 'ok'));

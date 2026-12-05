@@ -67,6 +67,13 @@ fn parse_args(args: &[String]) -> Option<Command> {
     Some(Command::Run(options))
 }
 
+/// The worker threads for `asked` (0: as many as the cores this process may use). More threads than
+/// cores only take turns on them, so a larger number is cut to the cores.
+fn worker_threads(asked: usize, cores: usize) -> usize {
+    let cores = cores.max(1);
+    if asked == 0 { cores } else { asked.min(cores) }
+}
+
 /// What one original may take.
 ///
 /// Originals are decoded `threads` at a time, and each of those may take `share`, the budget divided
@@ -258,8 +265,9 @@ fn run(options: &Options) -> Result<(), String> {
         .map_err(|e| format!("job list unreadable: {e}"))?;
     let list: JobList =
         serde_json::from_str(&input).map_err(|e| format!("job list unreadable: {e}"))?;
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
     let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(options.threads)
+        .num_threads(worker_threads(options.threads, cores))
         .build()
         .map_err(|e| format!("thread pool: {e}"))?;
     let threads = pool.current_num_threads();
@@ -327,6 +335,15 @@ mod tests {
         };
         assert_eq!(options.max_source_pixels, 64_000_000);
         assert_eq!(options.memory_budget, 1 << 30);
+    }
+
+    #[test]
+    fn more_threads_than_cores_are_not_started() {
+        assert_eq!(worker_threads(0, 8), 8);
+        assert_eq!(worker_threads(3, 8), 3);
+        assert_eq!(worker_threads(8, 8), 8);
+        assert_eq!(worker_threads(64, 8), 8);
+        assert_eq!(worker_threads(4, 0), 1);
     }
 
     #[test]

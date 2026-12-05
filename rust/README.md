@@ -12,7 +12,7 @@ rustprism --version
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--threads N` | every core | worker threads |
+| `--threads N` | every core | worker threads; a number above the cores this process may use is cut to them |
 | `--max-source-pixels N` | 64,000,000 | an original with more pixels (width x height in its header) is refused; a value can lower the cap, not raise it |
 | `--memory-budget BYTES` | 1,073,741,824 | what the originals decoded at the same time may take together |
 

@@ -87,7 +87,12 @@ Stores > Configuration > Advanced > System > Rustprism, default scope only.
 | Setting | Path | Default |
 |---|---|---|
 | Resize product pictures with Rustprism | `rustprism/resize/enabled` | No |
-| Processor cores for resizing | `rustprism/resize/threads` | `0` (all cores) |
+| Processor cores for resizing | `rustprism/resize/threads` | `0` (see below) |
+
+With `0` the resize command and queue consumers use every core, and a web request for a missing
+picture uses one thread per size it draws, at most four, so that many such requests at the same time
+stay a small load each. A number above zero is used everywhere. The program never starts more threads
+than the cores it may use.
 
 ```
 bin/magento config:set rustprism/resize/enabled 1
@@ -122,7 +127,7 @@ bin/magento rustprism:status
 binary:        /var/www/html/vendor/storeframe/module-rustprism/bin/rustprism-x86_64
 version:       rustprism 0.1.0 (accepted: rustprism 0.1.0)
 binary check:  ok
-setting:       on (rustprism/resize/enabled), threads: all cores
+setting:       on (rustprism/resize/enabled), threads: all cores, a web request at most 4
 storage:       ok
 image adapter: ok
 image object:  ok
