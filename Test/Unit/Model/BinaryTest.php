@@ -5,6 +5,8 @@ namespace Storeframe\Rustprism\Test\Unit\Model;
 
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Binary;
+use Storeframe\Rustprism\Model\BinaryCheck;
+use Storeframe\Rustprism\Model\VarFile;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 
 /**
@@ -60,6 +62,128 @@ class BinaryTest extends TestCase
         $this->assertNull($binary->version());
     }
 
+    /**
+     * Puts another build with its pin at the binary's path, as an update of the module does.
+     *
+     * @param Binary $binary
+     * @param string $extra what makes the new file differ
+     * @return void
+     */
+    private function replace(Binary $binary, string $extra): void
+    {
+        $content = file_get_contents($binary->path()) . $extra;
+        file_put_contents($binary->path() . '.new', $content);
+        chmod($binary->path() . '.new', 0755);
+        rename($binary->path() . '.new', $binary->path());
+        file_put_contents($binary->path() . '.sha256', hash('sha256', $content) . "  rustprism-x86_64\n");
+    }
+
+    public function testTheFullCheckRunsOnceWhileTheFileStaysAsItIs(): void
+    {
+        $binary = $this->sandbox->binary();
+
+        $this->assertNull($binary->problem());
+        $this->assertNull($binary->problem());
+        $binary->draw([]);
+        $binary->draw([]);
+
+        $this->assertSame(1, $this->sandbox->versionRuns());
+        $this->assertSame(2, $this->sandbox->binaryRuns());
+    }
+
+    public function testAFileChangedAfterTheCheckIsNotRun(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->assertNull($binary->problem());
+        file_put_contents($binary->path(), "\n# changed\n", FILE_APPEND);
+
+        $answer = $binary->draw([['source' => '/a.jpg', 'sizes' => []]]);
+
+        $this->assertSame(-1, $answer['exit']);
+        $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $answer['stderr']);
+        $this->assertSame(0, $this->sandbox->binaryRuns(), 'the changed file was not started');
+        $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $binary->problem());
+    }
+
+    public function testAFileOfTheSameSizeWithAnotherTimeIsCheckedInFull(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->assertNull($binary->problem());
+        $content = (string) file_get_contents($binary->path());
+        file_put_contents($binary->path(), str_replace('drawn by the program', 'drawn by another one', $content));
+        touch($binary->path(), time() + 5);
+
+        $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $binary->problem());
+        $this->assertSame(-1, $binary->draw([])['exit']);
+        $this->assertSame(0, $this->sandbox->binaryRuns());
+    }
+
+    public function testAnotherBuildWithItsPinIsCheckedInFullAndAccepted(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->assertNull($binary->problem());
+        $this->replace($binary, "\n# another build\n");
+
+        $this->assertNull($binary->problem());
+        $this->assertSame(2, $this->sandbox->versionRuns(), 'the new file was asked for its version');
+        $this->assertSame(0, $binary->draw([])['exit']);
+    }
+
+    public function testAFileThatWentMissingAfterTheCheckIsReported(): void
+    {
+        $binary = $this->sandbox->binary();
+        $this->assertNull($binary->problem());
+        unlink($binary->path());
+
+        $this->assertStringStartsWith('binary missing: ', (string) $binary->problem());
+        $this->assertSame(-1, $binary->draw([])['exit']);
+    }
+
+    public function testAnotherProcessTrustsThePassedCheckOnlyWhileTheFileStaysAsItIs(): void
+    {
+        $this->assertNull($this->sandbox->binary()->problem());
+        $this->assertSame(1, $this->sandbox->versionRuns());
+
+        $next = $this->sandbox->binaryWithoutFile();
+        $this->assertNull($next->problem());
+        $this->assertSame(1, $this->sandbox->versionRuns(), 'a later process does not start the program to check it');
+        $this->assertSame(0, $next->draw([])['exit']);
+
+        $this->replace($next, "\n# another build\n");
+        $later = $this->sandbox->binaryWithoutFile();
+        $this->assertNull($later->problem());
+        $this->assertSame(2, $this->sandbox->versionRuns(), 'a changed file is checked in full again');
+
+        file_put_contents($later->path(), "\n# changed\n", FILE_APPEND);
+        $this->assertSame(
+            'binary sha256 differs from bin/rustprism-x86_64.sha256',
+            $this->sandbox->binaryWithoutFile()->problem()
+        );
+    }
+
+    public function testAFailedCheckIsNotKeptForAnotherProcess(): void
+    {
+        $this->assertNotNull($this->sandbox->binary('rustprism 0.0.9')->problem());
+        $this->assertNotNull($this->sandbox->binaryWithoutFile()->problem());
+
+        $this->assertSame(2, $this->sandbox->versionRuns());
+        $this->assertFileDoesNotExist($this->sandbox->root . '/var/rustprism/binary_check.json');
+    }
+
+    public function testAPassedCheckThatCannotBeKeptOrReadIsDoneAgain(): void
+    {
+        mkdir($this->sandbox->root . '/var/rustprism/binary_check.json', 0777, true);
+
+        $this->assertNull($this->sandbox->binary()->problem());
+        $this->assertNull($this->sandbox->binaryWithoutFile()->problem());
+        $this->assertSame(2, $this->sandbox->versionRuns());
+
+        rmdir($this->sandbox->root . '/var/rustprism/binary_check.json');
+        file_put_contents($this->sandbox->root . '/var/rustprism/binary_check.json', '{"passed": 7}');
+        $this->assertNull($this->sandbox->binaryWithoutFile()->problem());
+        $this->assertSame(3, $this->sandbox->versionRuns(), 'a kept check of another shape is not trusted');
+    }
+
     public function testAMissingPinIsRefused(): void
     {
         $binary = $this->sandbox->binary();
@@ -90,7 +214,7 @@ class BinaryTest extends TestCase
     {
         $registrar = $this->createStub(\Magento\Framework\Component\ComponentRegistrar::class);
         $registrar->method('getPath')->willReturn($this->sandbox->root . '/module');
-        $binary = new Binary($registrar, 'riscv64');
+        $binary = new Binary($registrar, new BinaryCheck(new VarFile($this->sandbox->filesystem())), 'riscv64');
 
         $this->assertNull($binary->architecture());
         $this->assertStringContainsString('no rustprism build for architecture "riscv64"', (string) $binary->problem());
@@ -100,9 +224,10 @@ class BinaryTest extends TestCase
     {
         $registrar = $this->createStub(\Magento\Framework\Component\ComponentRegistrar::class);
         $registrar->method('getPath')->willReturn('/module');
+        $check = new BinaryCheck(new VarFile($this->sandbox->filesystem()));
 
-        $this->assertSame('/module/bin/rustprism-aarch64', (new Binary($registrar, 'arm64'))->path());
-        $this->assertSame('/module/bin/rustprism-x86_64', (new Binary($registrar, 'AMD64'))->path());
+        $this->assertSame('/module/bin/rustprism-aarch64', (new Binary($registrar, $check, 'arm64'))->path());
+        $this->assertSame('/module/bin/rustprism-x86_64', (new Binary($registrar, $check, 'AMD64'))->path());
     }
 
     public function testTheJobListGoesToStandardInputAndTheAnswerComesBack(): void

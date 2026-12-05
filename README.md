@@ -22,7 +22,7 @@ with glibc 2.34 or newer, and the GD2 image adapter (Magento's default).
 | `Model/Batch.php` | makes the target folders, runs the program once over the recorded pictures, then fires the save hooks and the fallback |
 | `Plugin/FlushBatch.php` | flushes the batch after one original (first request, queue message) or every 16 originals (command) |
 | `Model/Image/Adapter.php` | an image adapter that draws nothing; its `save()` is called for every file the program made |
-| `Model/Binary.php` | finds the binary for the host, checks its sha256 pin and exact version, runs it without a shell |
+| `Model/Binary.php` | finds the binary for the host, checks its sha256 pin and exact version (again whenever the file changed), runs it without a shell |
 | `Model/Readiness.php` | the conditions below |
 | `Model/SourceLimit.php` | the pixel cap for an original, computed the way the GD adapter decides to refuse a file |
 | `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
@@ -47,7 +47,7 @@ draws it, in the same run, and nothing else changes:
 | Condition | Otherwise |
 |---|---|
 | the setting is on | the module does nothing |
-| the binary is present, executable, matches its sha256 pin and reports the accepted version (checked once per process) | every picture by the framework |
+| the binary is present, executable, matches its sha256 pin and reports the accepted version | every picture by the framework |
 | PHP can start a program (`proc_open` and its companions are not in `disable_functions`) | every picture by the framework |
 | media files are plain files on the local file system (no database storage, no other storage driver) | every picture by the framework |
 | the configured image adapter is GD2 | every picture by the framework |
@@ -80,7 +80,23 @@ bin/magento config:set rustprism/resize/enabled 1
 bin/magento cache:clean config
 ```
 
-Long-running processes (queue consumers) read the setting and check the binary when they start.
+Long-running processes (queue consumers) read the setting when they start.
+
+## The binary and its pin
+
+`bin/rustprism-<arch>` is shipped with `bin/rustprism-<arch>.sha256` next to it. The module runs the
+binary only when its sha256 equals that pin and `--version` answers the one version this module
+release accepts. The pin is there to notice a damaged file or a build that does not belong to this
+release. It is not a protection against tampering: whoever can write the module's folder can write
+the pin as well.
+
+The hash and the version are checked once for a file as it is, and the passed check is kept in
+`var/rustprism/binary_check.json` so that a request does not start the program just to check it.
+Before every run the size, the modification and change times and the inode of the binary and of its
+pin are read again; when one of them changed, the kept check is not used and the full check is done
+again before anything is run. A queue consumer that has been running for days therefore does not run
+a file it has not checked. A file changed in place without a change of its size and times is not
+noticed.
 
 ## Status
 

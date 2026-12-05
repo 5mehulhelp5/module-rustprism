@@ -11,6 +11,8 @@ use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Filesystem\DriverPool;
 use Magento\Framework\Filesystem\File\WriteFactory;
 use Storeframe\Rustprism\Model\Binary;
+use Storeframe\Rustprism\Model\BinaryCheck;
+use Storeframe\Rustprism\Model\VarFile;
 
 /**
  * A temporary folder with a module folder (stand-in binary), originals and a picture cache.
@@ -117,7 +119,7 @@ class Sandbox
      * The stand-in is a script with the program's interface: `--version`, and a job list on standard
      * input answered with one result per size. The target's file name decides the result: `refuse*` is
      * refused, `fail*` fails, `vanish*` is reported drawn without a file, anything else is written with
-     * mode 0600. It keeps its last arguments and input next to itself. A file `mode` next to it changes
+     * mode 0600. It keeps its last arguments and input next to itself, and counts its starts. A file `mode` next to it changes
      * the whole answer: `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
      * numbers), `noresults` (results that are no list), `list` (an answer that is a plain list).
      *
@@ -131,6 +133,7 @@ class Sandbox
             #!/usr/bin/env php
             <?php
             if (($argv[1] ?? '') === '--version') {
+                file_put_contents(__DIR__ . '/versions', 'x', FILE_APPEND);
                 echo '%VERSION%', "\n";
                 exit(0);
             }
@@ -208,7 +211,7 @@ class Sandbox
                 return $this->path;
             }
         };
-        return new Binary($registrar, 'x86_64');
+        return new Binary($registrar, new BinaryCheck(new VarFile($this->filesystem())), 'x86_64');
     }
 
     /**
@@ -240,6 +243,17 @@ class Sandbox
     public function lastArgs(): array
     {
         return json_decode((string) file_get_contents($this->root . '/module/bin/last-args.json'), true);
+    }
+
+    /**
+     * How often the stand-in was started for its version.
+     *
+     * @return int
+     */
+    public function versionRuns(): int
+    {
+        $file = $this->root . '/module/bin/versions';
+        return is_file($file) ? strlen((string) file_get_contents($file)) : 0;
     }
 
     /**

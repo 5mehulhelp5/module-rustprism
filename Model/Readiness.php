@@ -16,23 +16,13 @@ use Magento\MediaStorage\Helper\File\Storage\Database;
  *
  * It may when the setting is on, the binary passes its checks, media files are plain files on the
  * local file system (not in the database, not behind another storage driver) and the configured image
- * adapter is GD2, the one whose pictures the program reproduces. The binary is checked once per
- * process, and only when everything cheaper allows it.
+ * adapter is GD2, the one whose pictures the program reproduces. The binary is asked every time, and
+ * only when everything else allows it: it notices by itself when its file changed (Model/Binary).
  */
 class Readiness
 {
     public const XML_PATH_ENABLED = 'rustprism/resize/enabled';
     public const XML_PATH_THREADS = 'rustprism/resize/threads';
-
-    /**
-     * @var bool
-     */
-    private bool $binaryChecked = false;
-
-    /**
-     * @var string|null
-     */
-    private ?string $binaryProblem = null;
 
     /**
      * @param ScopeConfigInterface $scopeConfig
@@ -71,17 +61,13 @@ class Readiness
     }
 
     /**
-     * Null when the binary is usable; otherwise why not. Checked once per process.
+     * Null when the binary is usable; otherwise why not.
      *
      * @return string|null
      */
     public function binaryProblem(): ?string
     {
-        if (!$this->binaryChecked) {
-            $this->binaryProblem = $this->binary->problem();
-            $this->binaryChecked = true;
-        }
-        return $this->binaryProblem;
+        return $this->binary->problem();
     }
 
     /**

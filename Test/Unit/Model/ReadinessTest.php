@@ -86,26 +86,25 @@ class ReadinessTest extends TestCase
         $this->assertSame(0, $this->binaryChecks);
     }
 
-    public function testTheBinaryIsCheckedOncePerProcess(): void
+    public function testTheBinaryIsAskedEveryTimeSoAChangedFileIsSeen(): void
     {
         $readiness = $this->readiness();
 
-        $readiness->ready();
-        $readiness->ready();
-        $readiness->binaryProblem();
+        $this->assertTrue($readiness->ready());
+        $this->binaryProblem = 'binary sha256 differs from bin/rustprism-x86_64.sha256';
 
-        $this->assertSame(1, $this->binaryChecks);
+        $this->assertFalse($readiness->ready());
+        $this->assertSame('binary sha256 differs from bin/rustprism-x86_64.sha256', $readiness->binaryProblem());
+        $this->assertSame(3, $this->binaryChecks);
     }
 
-    public function testABinaryProblemMeansNotReadyAndIsRemembered(): void
+    public function testABinaryProblemMeansNotReady(): void
     {
         $this->binaryProblem = 'binary missing: /module/bin/rustprism-x86_64';
         $readiness = $this->readiness();
 
         $this->assertFalse($readiness->ready());
-        $this->assertFalse($readiness->ready());
         $this->assertSame('binary missing: /module/bin/rustprism-x86_64', $readiness->binaryProblem());
-        $this->assertSame(1, $this->binaryChecks);
     }
 
     public function testDatabaseMediaStorageMeansNotReady(): void

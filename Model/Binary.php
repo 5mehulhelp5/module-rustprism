@@ -10,6 +10,16 @@ use Magento\Framework\Component\ComponentRegistrar;
  * of the same source against glibc (2.34 or newer on the host), each with its own .sha256. The host's
  * architecture picks one. The module accepts exactly the version it ships with, and only when the chosen
  * file's sha256 equals its pin. Any problem is reported as text and the caller lets the framework draw.
+ *
+ * The pin shows a damaged file or a build that does not belong to this module release. It is no
+ * protection against someone who can write the module's folder: that someone can write the pin too.
+ *
+ * The full check (the hash and a start of the program for its version) is done once for a file as it
+ * is. Before every run, and every time the caller asks, the size, times and inode of the binary and of
+ * its pin are read again, which is cheap; when any of them changed, the full check is done again
+ * before anything is run. A long-running process therefore never runs a file it has not checked,
+ * unless the file was changed without changing its size and times. A passed check is also kept for
+ * later processes (Model/BinaryCheck) under the same rule.
  */
 class Binary
 {
@@ -28,11 +38,23 @@ class Binary
     private readonly string $machine;
 
     /**
+     * @var string|null the mark of the files the full check was last done for
+     */
+    private ?string $checkedMark = null;
+
+    /**
+     * @var string|null what that check found
+     */
+    private ?string $checkedProblem = null;
+
+    /**
      * @param ComponentRegistrar $componentRegistrar
+     * @param BinaryCheck $binaryCheck
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
+        private readonly BinaryCheck $binaryCheck,
         ?string $machine = null
     ) {
         $this->machine = $machine ?? php_uname('m');
@@ -68,11 +90,39 @@ class Binary
     /**
      * Null when the binary is usable; otherwise why not.
      *
+     * Cheap while the files stay as they are: the full check is done again only for changed files.
+     *
      * @return string|null
      */
     public function problem(): ?string
     {
-        $problem = $this->startProblem() ?? $this->fileProblem();
+        $problem = $this->startProblem() ?? $this->presenceProblem();
+        if ($problem !== null) {
+            return $problem;
+        }
+        $mark = $this->mark();
+        if ($mark === null) {
+            return $this->fullCheck();
+        }
+        if ($this->checkedMark !== $mark) {
+            $kept = $this->binaryCheck->passed($mark);
+            $this->checkedProblem = $kept ? null : $this->fullCheck();
+            $this->checkedMark = $mark;
+            if (!$kept && $this->checkedProblem === null && $this->mark() === $mark) {
+                $this->binaryCheck->keep($mark);
+            }
+        }
+        return $this->checkedProblem;
+    }
+
+    /**
+     * The hash against the pin and the program's own version; null when both are right.
+     *
+     * @return string|null
+     */
+    private function fullCheck(): ?string
+    {
+        $problem = $this->fileProblem();
         if ($problem !== null) {
             return $problem;
         }
@@ -81,6 +131,28 @@ class Binary
             return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
         }
         return null;
+    }
+
+    /**
+     * What tells one state of the binary and its pin from another without reading them: path, size,
+     * modification and change time and inode of both, with the accepted version. Null when a file
+     * cannot be looked at.
+     *
+     * @return string|null
+     */
+    private function mark(): ?string
+    {
+        $parts = [self::ACCEPTED_VERSION];
+        foreach ([$this->path(), $this->path() . '.sha256'] as $file) {
+            clearstatcache(true, $file);
+            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a file that is gone is answered with null
+            $stat = @stat($file);
+            if ($stat === false) {
+                return null;
+            }
+            array_push($parts, $file, $stat['size'], $stat['mtime'], $stat['ctime'], $stat['ino']);
+        }
+        return hash('sha256', implode("\n", $parts));
     }
 
     /**
@@ -100,24 +172,41 @@ class Binary
     }
 
     /**
-     * Null when the file may be run: it is there, executable and equal to its sha256 pin; otherwise why not.
+     * Null when there is a build for this host and it is an executable file; otherwise why not.
      *
      * @return string|null
      */
-    private function fileProblem(): ?string
+    private function presenceProblem(): ?string
     {
-        $arch = $this->architecture();
-        if ($arch === null) {
+        if ($this->architecture() === null) {
             return sprintf('no rustprism build for architecture "%s" (supported: x86_64, aarch64)', $this->machine);
         }
         $bin = $this->path();
+        clearstatcache(true, $bin);
         if (!is_file($bin)) {
             return 'binary missing: ' . $bin;
         }
         if (!is_executable($bin)) {
             return 'binary not executable: ' . $bin;
         }
+        return null;
+    }
+
+    /**
+     * Null when the file may be run: it is there, executable and equal to its sha256 pin; otherwise why not.
+     *
+     * @return string|null
+     */
+    private function fileProblem(): ?string
+    {
+        $problem = $this->presenceProblem();
+        if ($problem !== null) {
+            return $problem;
+        }
+        $arch = (string) $this->architecture();
+        $bin = $this->path();
         $pinFile = $bin . '.sha256';
+        clearstatcache(true, $pinFile);
         $pin = is_file($pinFile) ? strtolower(trim((string) strtok((string) file_get_contents($pinFile), " \n"))) : '';
         if (!preg_match('/^[0-9a-f]{64}$/', $pin)) {
             return sprintf('bin/rustprism-%s.sha256 missing or invalid', $arch);
@@ -156,7 +245,8 @@ class Binary
      *
      * $jobs is the program's job list: one entry per original with `source` and its `sizes`.
      * $threads 0 lets the program use every core. $maxSourcePixels lowers the program's cap on the
-     * pixels of an original (Model/SourceLimit); null leaves the program's own.
+     * pixels of an original (Model/SourceLimit); null leaves the program's own. The binary is
+     * looked at again first (problem()); a file with a problem is not run and the answer says why.
      *
      * @param array $jobs
      * @param int $threads
@@ -165,6 +255,10 @@ class Binary
      */
     public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null): array
     {
+        $problem = $this->problem();
+        if ($problem !== null) {
+            return ['exit' => -1, 'stdout' => '', 'stderr' => $problem, 'seconds' => 0.0];
+        }
         $sizes = 0;
         foreach ($jobs as $job) {
             $sizes += count($job['sizes']);
