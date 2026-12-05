@@ -51,7 +51,7 @@ class ReadinessTest extends TestCase
         $this->assertNull($readiness->binaryProblem());
     }
 
-    public function testTheBinaryIsAskedEveryTimeSoAChangedFileIsSeen(): void
+    public function testTheBinaryIsAskedForItsProblem(): void
     {
         $readiness = $this->readiness(null, [], 'binary missing: /x');
 

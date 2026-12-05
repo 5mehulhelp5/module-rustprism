@@ -14,8 +14,6 @@ use Magento\Framework\Filesystem\DriverPool;
 use Magento\Framework\Filesystem\File\ReadFactory;
 use Magento\Framework\Filesystem\File\WriteFactory;
 use Storeframe\Rustprism\Model\Binary;
-use Storeframe\Rustprism\Model\BinaryCheck;
-use Storeframe\Rustprism\Model\VarFile;
 
 /**
  * A temporary folder with a module folder (stand-in binary), a media folder and a var folder.
@@ -50,34 +48,6 @@ class Sandbox
             $item->isDir() && !$item->isLink() ? rmdir($item->getPathname()) : unlink($item->getPathname());
         }
         rmdir($this->root);
-    }
-
-    /**
-     * A filesystem on the real disk: the var directory is the sandbox's, every other one the machine's root.
-     *
-     * @return Filesystem
-     */
-    public function filesystem(): Filesystem
-    {
-        $root = new Write(new WriteFactory(new DriverPool()), new File(), '/');
-        $var = new Write(new WriteFactory(new DriverPool()), new File(), $this->root . '/var');
-        return new class ($root, $var) extends Filesystem {
-            /**
-             * @param Write $root
-             * @param Write $var
-             */
-            public function __construct(private readonly Write $root, private readonly Write $var)
-            {
-            }
-
-            /**
-             * @inheritdoc
-             */
-            public function getDirectoryWrite($directoryCode, $driverCode = DriverPool::FILE)
-            {
-                return $directoryCode === DirectoryList::VAR_DIR ? $this->var : $this->root;
-            }
-        };
     }
 
     /**
@@ -161,6 +131,7 @@ class Sandbox
      * The stand-in is a script with the program's interface: `--version`, and `convert` with a job list
      * on standard input, answered with one result per job. The name of the original decides the result:
      * `notsmaller*` is not smaller, `refuse-<reason>.*` is refused with that reason, `fail*` fails,
+     * `nowrite*` fails because the copy could not be written,
      * `vanish*` is reported written without a file, `poison*` kills the program, anything else is
      * written through a temporary name. It keeps its last arguments and input and the priority it ran
      * with next to itself, and counts its starts. A file `mode` next to it changes the whole answer:
@@ -227,6 +198,9 @@ class Sandbox
                 } elseif (preg_match('/^refuse-([a-z_:]+)\./', $name, $m)) {
                     $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'refused',
                         'reason' => $m[1]];
+                } elseif (str_starts_with($name, 'nowrite')) {
+                    $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'failed',
+                        'reason' => 'write: No space left on device (os error 28)'];
                 } elseif (str_starts_with($name, 'fail')) {
                     $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'failed',
                         'reason' => 'decode'];
@@ -300,7 +274,6 @@ class Sandbox
         };
         return new Binary(
             $registrar,
-            new BinaryCheck(new VarFile($this->filesystem())),
             'x86_64',
             $niceFiles
         );

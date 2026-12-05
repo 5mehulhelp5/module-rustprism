@@ -233,6 +233,7 @@ class CommandsTest extends TestCase
         unset($this->kit->locks->held[Run::LOCK]);
 
         unlink($this->kit->binary->path());
+        $this->kit->binary = $this->kit->sandbox->binaryWithoutFile();
         $missing = $this->runConvert();
         $this->assertStringStartsWith('nothing done: binary missing: ', $missing->getDisplay());
         $this->assertSame(1, $missing->getStatusCode());

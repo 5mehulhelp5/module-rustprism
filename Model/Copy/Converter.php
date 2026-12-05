@@ -12,7 +12,9 @@ use Storeframe\Rustprism\Model\Cores;
  * A copy that was written gets the modification time of its original, which is what makes it good
  * (Model/Copy/Locator). When the copy would not be at least ten percent smaller, the program does not
  * convert this kind of picture, or the conversion failed, an empty file is left at the copy's path:
- * the marker that this original was tried. The program writes a copy under a temporary name and
+ * the marker that this original was tried. A copy that could not be written (a full disk, a folder
+ * that may not be written to) says nothing about the picture: it leaves no marker and is tried again
+ * by the next run. The program writes a copy under a temporary name and
  * renames it, so a copy that pages name is replaced in one step and never half written.
  *
  * Nothing is left on disk when the program could not be used at all, or when it ended badly on a list
@@ -142,6 +144,10 @@ class Converter
     private function record(array &$counts, array $job, array $result): void
     {
         $status = (string) $result['status'];
+        if ($status === 'failed' && str_starts_with((string) ($result['reason'] ?? ''), 'write:')) {
+            $this->note($counts, 'failed', 'write');
+            return;
+        }
         try {
             if ($status === 'ok' && $this->locator->seal($job['path'], $job['format'], $job['mtime'])) {
                 $counts['done']++;

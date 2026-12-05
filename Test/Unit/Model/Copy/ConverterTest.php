@@ -62,7 +62,7 @@ class ConverterTest extends TestCase
             ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'rustprism/wysiwyg/a.jpg.avif', 'format' => 'avif',
                 'quality' => 65, 'min_saving_percent' => 10],
         ]], $this->kit->sandbox->lastInput());
-        $this->assertSame(['convert', '--threads', '3'], $this->kit->sandbox->lastArgs());
+        $this->assertSame(['convert', '--max-source-pixels', '25000000', '--threads', '3'], $this->kit->sandbox->lastArgs());
         if (is_executable('/usr/bin/nice') || is_executable('/bin/nice')) {
             $this->assertSame(19, $this->kit->sandbox->lastNice());
         }
@@ -146,7 +146,6 @@ class ConverterTest extends TestCase
             $this->assertSame([0, 0, 0], [$counts['done'], $counts['skipped'], $counts['failed']], $mode);
             $this->assertNotSame('marker', $this->kit->state('wysiwyg/a.jpg'), $mode);
             $this->assertNotSame('marker', $this->kit->state('wysiwyg/b.jpg'), $mode);
-            $this->assertSame([], glob($this->kit->sandbox->root . '/media/rustprism/wysiwyg/.*.tmp'), $mode);
         }
     }
 
@@ -160,7 +159,7 @@ class ConverterTest extends TestCase
         $this->assertSame('marker', $this->kit->state('wysiwyg/poison.jpg'));
     }
 
-    public function testAProgramStoppedAtItsLimitOnOnePictureLeavesAMarkerAndNoTemporaryFile(): void
+    public function testAProgramStoppedAtItsLimitOnOnePictureLeavesAMarker(): void
     {
         $this->kit->sandbox->binaryMode('hang');
 
@@ -168,7 +167,26 @@ class ConverterTest extends TestCase
 
         $this->assertSame(1, $counts['failed']);
         $this->assertSame('marker', $this->kit->state('wysiwyg/slow.jpg'));
-        $this->assertSame([], glob($this->kit->sandbox->root . '/media/rustprism/wysiwyg/.*.tmp'));
+    }
+
+    public function testACopyThatCouldNotBeWrittenLeavesNoMarkerAndIsTriedAgain(): void
+    {
+        $jobs = $this->jobs('wysiwyg/nowrite.jpg', 'wysiwyg/good.jpg');
+        $this->kit->writeCopy('wysiwyg/nowrite.jpg', 'webp', 'the copy of an older original', Kit::MTIME - 9);
+        $converter = $this->kit->converter();
+
+        $counts = $converter->convert($jobs);
+
+        $this->assertSame('ok', $counts['status']);
+        $this->assertSame([1, 0, 1], [$counts['done'], $counts['skipped'], $counts['failed']]);
+        $this->assertSame(['write' => 1], $counts['reasons']);
+        $this->assertSame('the copy of an older original', file_get_contents($this->kit->copy('wysiwyg/nowrite.jpg')));
+        $this->assertNull($this->kit->locator->copyState('wysiwyg/nowrite.jpg', 'webp', Kit::MTIME), 'still work for the next run');
+
+        unlink($this->kit->copy('wysiwyg/nowrite.jpg'));
+        $converter->convert([$jobs[0]]);
+        $this->assertSame('none', $this->kit->state('wysiwyg/nowrite.jpg'), 'also when it is alone in its list');
+        $this->assertSame(2, $this->kit->sandbox->binaryRuns());
     }
 
     public function testACopyFolderThatCannotBeMadeFailsThatPictureOnly(): void

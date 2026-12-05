@@ -14,12 +14,8 @@ use Magento\Framework\Component\ComponentRegistrar;
  * The pin shows a damaged file or a build that does not belong to this module release. It is no
  * protection against someone who can write the module's folder: that someone can write the pin too.
  *
- * The full check (the hash and a start of the program for its version) is done once for a file as it
- * is. Before every run, and every time the caller asks, the size, times and inode of the binary and of
- * its pin are read again, which is cheap; when any of them changed, the full check is done again
- * before anything is run. A long-running process therefore never runs a file it has not checked,
- * unless the file was changed without changing its size and times. A passed check is also kept for
- * later processes (Model/BinaryCheck) under the same rule.
+ * The check (the hash and a start of the program for its version) is done once per process, the first
+ * time it is needed.
  */
 class Binary
 {
@@ -36,6 +32,12 @@ class Binary
     private const CONVERT_LIMIT = 120.0;
     private const CONVERT_LIMIT_PER_COPY = 60.0;
 
+    /**
+     * An original with more pixels than this is refused by the program, so that one huge upload cannot
+     * use up the memory of a small server.
+     */
+    public const MAX_SOURCE_PIXELS = 25_000_000;
+
     /** Where the system's `nice` is looked for; it starts the program with the lowest priority. */
     private const NICE_FILES = ['/usr/bin/nice', '/bin/nice'];
 
@@ -45,24 +47,22 @@ class Binary
     private readonly string $machine;
 
     /**
-     * @var string|null the mark of the files the full check was last done for
+     * @var bool whether the check was done in this process
      */
-    private ?string $checkedMark = null;
+    private bool $checked = false;
 
     /**
-     * @var string|null what that check found
+     * @var string|null what the check found
      */
     private ?string $checkedProblem = null;
 
     /**
      * @param ComponentRegistrar $componentRegistrar
-     * @param BinaryCheck $binaryCheck
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
      * @param list<string>|null $niceFiles where `nice` is looked for instead of the usual places; for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
-        private readonly BinaryCheck $binaryCheck,
         ?string $machine = null,
         private readonly ?array $niceFiles = null
     ) {
@@ -97,29 +97,15 @@ class Binary
     }
 
     /**
-     * Null when the binary is usable; otherwise why not.
-     *
-     * Cheap while the files stay as they are: the full check is done again only for changed files.
+     * Null when the binary is usable; otherwise why not. Checked once per process.
      *
      * @return string|null
      */
     public function problem(): ?string
     {
-        $problem = $this->startProblem() ?? $this->presenceProblem();
-        if ($problem !== null) {
-            return $problem;
-        }
-        $mark = $this->mark();
-        if ($mark === null) {
-            return $this->fullCheck();
-        }
-        if ($this->checkedMark !== $mark) {
-            $kept = $this->binaryCheck->passed($mark);
-            $this->checkedProblem = $kept ? null : $this->fullCheck();
-            $this->checkedMark = $mark;
-            if (!$kept && $this->checkedProblem === null && $this->mark() === $mark) {
-                $this->binaryCheck->keep($mark);
-            }
+        if (!$this->checked) {
+            $this->checkedProblem = $this->startProblem() ?? $this->fullCheck();
+            $this->checked = true;
         }
         return $this->checkedProblem;
     }
@@ -140,28 +126,6 @@ class Binary
             return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
         }
         return null;
-    }
-
-    /**
-     * What tells one state of the binary and its pin from another without reading them: path, size,
-     * modification and change time and inode of both, with the accepted version. Null when a file
-     * cannot be looked at.
-     *
-     * @return string|null
-     */
-    private function mark(): ?string
-    {
-        $parts = [self::ACCEPTED_VERSION];
-        foreach ([$this->path(), $this->path() . '.sha256'] as $file) {
-            clearstatcache(true, $file);
-            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a file that is gone is answered with null
-            $stat = @stat($file);
-            if ($stat === false) {
-                return null;
-            }
-            array_push($parts, $file, $stat['size'], $stat['mtime'], $stat['ctime'], $stat['ino']);
-        }
-        return hash('sha256', implode("\n", $parts));
     }
 
     /**
@@ -269,9 +233,8 @@ class Binary
      * `nice` at the lowest priority when that is installed, and as usual when it is not: `nice`
      * replaces itself with the program, so the process that is watched and stopped is the program.
      * `started` says whether the program was started at all: when it is false, nothing was tried and
-     * `stderr` holds why. The binary is looked at again first (problem()); a file with a problem is
-     * not run. A program that is stopped at its limit or ends in any way but exit 0 may have left
-     * temporary files of unfinished copies; those of this run are removed.
+     * `stderr` holds why. A binary with a problem (problem()) is not run. The program gets the cap on
+     * the pixels of an original (MAX_SOURCE_PIXELS).
      *
      * @param array $jobs
      * @param int $threads
@@ -291,17 +254,11 @@ class Binary
         if (!is_string($input)) {
             return $notStarted('the job list cannot be written as JSON: ' . json_last_error_msg());
         }
-        $args = ['convert'];
+        $args = ['convert', '--max-source-pixels', (string) self::MAX_SOURCE_PIXELS];
         if ($threads > 0) {
             array_push($args, '--threads', (string) $threads);
         }
-        $answer = $this->run($args, $limit ?? $this->convertLimit(count($jobs)), $input, $this->nice($lowPriority));
-        $pid = (int) ($answer['pid'] ?? 0);
-        if ($answer['exit'] !== 0 && $pid > 0) {
-            $this->removeLeftovers(array_map(static fn ($job): string => (string) ($job['target'] ?? ''), $jobs), $pid);
-        }
-        unset($answer['pid']);
-        return $answer + ['started' => $pid > 0];
+        return $this->run($args, $limit ?? $this->convertLimit(count($jobs)), $input, $this->nice($lowPriority));
     }
 
     /**
@@ -323,44 +280,6 @@ class Binary
     }
 
     /**
-     * Removes the temporary files a run of the program left in the target folders.
-     *
-     * The program writes a copy as `.<target name>.<its process id>-<number>.tmp` next to the target
-     * and renames it when it is complete. Only names of exactly that form, for a target of this job
-     * list and with the process id of this run, are removed; nothing else in the folders is touched.
-     *
-     * @param list<string> $targets the files the job list asked for
-     * @param int $pid the process id the program ran under
-     * @return void
-     */
-    private function removeLeftovers(array $targets, int $pid): void
-    {
-        try {
-            $names = [];
-            foreach ($targets as $target) {
-                if ($target !== '') {
-                    $names[dirname($target)]['.' . basename($target) . '.' . $pid . '-'] = true;
-                }
-            }
-            foreach ($names as $folder => $prefixes) {
-                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a folder that is gone has nothing to remove
-                foreach (@scandir($folder) ?: [] as $entry) {
-                    foreach (array_keys($prefixes) as $prefix) {
-                        $prefix = (string) $prefix;
-                        $rest = str_starts_with($entry, $prefix) ? substr($entry, strlen($prefix)) : '';
-                        if (preg_match('/^\d+\.tmp$/', $rest) && is_file($folder . '/' . $entry)) {
-                            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a file already gone is fine
-                            @unlink($folder . '/' . $entry);
-                        }
-                    }
-                }
-            }
-        } catch (\Throwable $e) {
-            return;
-        }
-    }
-
-    /**
      * Runs the binary with the given arguments (no shell) and collects its output.
      *
      * The input, when given, is put in an unnamed temporary file that becomes the program's standard
@@ -371,11 +290,12 @@ class Binary
      * @param float $timeout
      * @param string|null $input
      * @param list<string> $starter a program and its arguments that start the binary in their place
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid?:int}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
      */
     private function run(array $args, float $timeout, ?string $input = null, array $starter = []): array
     {
-        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
+        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0,
+            'started' => false];
         $problem = $this->startProblem();
         if ($problem !== null) {
             return $failed($problem);
@@ -394,12 +314,13 @@ class Binary
      * @param float $timeout
      * @param string|null $input
      * @param list<string> $starter
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float, pid:int}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
      */
     private function start(array $args, float $timeout, ?string $input, array $starter = []): array
     {
         $start = microtime(true);
-        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
+        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0,
+            'started' => false];
         if (!is_file($this->path())) {
             return $failed('binary missing: ' . $this->path());
         }
@@ -419,8 +340,6 @@ class Binary
         $out = '';
         $err = '';
         $exit = -1;
-        // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
-        $pid = (int) proc_get_status($proc)['pid'];
         try {
             stream_set_blocking($pipes[1], false);
             stream_set_blocking($pipes[2], false);
@@ -468,6 +387,6 @@ class Binary
             proc_close($proc);
         }
         return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start,
-            'pid' => $pid];
+            'started' => true];
     }
 }

@@ -10,8 +10,7 @@ use Magento\Framework\Filesystem\Driver\File;
 
 /**
  * What the module needs from the shop it runs in: media files that are plain files on the local file
- * system, and a binary that passes its checks. The binary is asked every time: it notices by itself
- * when its file changed (Model/Binary).
+ * system, and a binary that passes its checks (Model/Binary checks it once per process).
  */
 class Readiness
 {

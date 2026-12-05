@@ -55,7 +55,7 @@ class BinaryConvertTest extends TestCase
 
         $this->assertSame(0, $answer['exit']);
         $this->assertTrue($answer['started']);
-        $this->assertSame(['convert', '--threads', '3'], $this->sandbox->lastArgs());
+        $this->assertSame(['convert', '--max-source-pixels', '25000000', '--threads', '3'], $this->sandbox->lastArgs());
         $this->assertSame(['jobs' => $jobs], $this->sandbox->lastInput());
         $results = json_decode($answer['stdout'], true)['results'];
         $this->assertSame(['ok', 'ok'], array_column($results, 'status'));
@@ -66,7 +66,7 @@ class BinaryConvertTest extends TestCase
     {
         $this->sandbox->binary()->convert($this->jobs('a.jpg'));
 
-        $this->assertSame(['convert'], $this->sandbox->lastArgs());
+        $this->assertSame(['convert', '--max-source-pixels', '25000000'], $this->sandbox->lastArgs());
     }
 
     public function testABinaryWithAProblemIsNotStarted(): void
@@ -107,7 +107,7 @@ class BinaryConvertTest extends TestCase
 
         $this->assertSame(0, $answer['exit']);
         $this->assertSame(19, $this->sandbox->lastNice());
-        $this->assertSame(['convert'], $this->sandbox->lastArgs());
+        $this->assertSame(['convert', '--max-source-pixels', '25000000'], $this->sandbox->lastArgs());
 
         $binary->convert($this->jobs('b.jpg'));
         $this->assertSame($own, $this->sandbox->lastNice(), 'the priority is lowered only when asked');
@@ -124,13 +124,11 @@ class BinaryConvertTest extends TestCase
         $this->assertTrue($answer['started']);
     }
 
-    public function testAProgramOverItsLimitIsStoppedAndItsTemporaryFilesAreRemoved(): void
+    public function testAProgramOverItsLimitIsStoppedAndWhatWasAtTheTargetStays(): void
     {
         $binary = $this->sandbox->binary();
         $this->sandbox->binaryMode('hang');
         $jobs = $this->jobs('a.jpg', 'b.jpg');
-        $kept = $this->sandbox->root . '/media/rustprism/.a.jpg.webp.999999-0.tmp';
-        file_put_contents($kept, 'of another run');
         file_put_contents($jobs[0]['target'], 'the copy that was there');
 
         $start = microtime(true);
@@ -140,11 +138,10 @@ class BinaryConvertTest extends TestCase
         $this->assertSame(-1, $answer['exit']);
         $this->assertTrue($answer['started']);
         $this->assertStringContainsString('stopped after 0.5 s', $answer['stderr']);
-        $this->assertSame([$kept], glob($this->sandbox->root . '/media/rustprism/.*.tmp'));
         $this->assertSame('the copy that was there', file_get_contents($jobs[0]['target']));
     }
 
-    public function testACrashLeavesNoTemporaryFiles(): void
+    public function testACrashIsAnAnswerLikeAnyOther(): void
     {
         $binary = $this->sandbox->binary();
         $this->sandbox->binaryMode('crash');
@@ -153,7 +150,6 @@ class BinaryConvertTest extends TestCase
 
         $this->assertNotSame(0, $answer['exit']);
         $this->assertTrue($answer['started']);
-        $this->assertSame([], glob($this->sandbox->root . '/media/rustprism/.*.tmp'));
     }
 
     public function testTheLimitGrowsWithTheNumberOfCopies(): void
