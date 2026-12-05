@@ -5,7 +5,7 @@ namespace Storeframe\Rustprism\Model\Copy;
 
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
-use Magento\Framework\Filesystem\Directory\ReadInterface;
+use Magento\Framework\Filesystem\Directory\WriteInterface;
 use Storeframe\Rustprism\Model\WorkList;
 
 /**
@@ -47,7 +47,8 @@ class Discovery
      */
     public function add(?string $path = null, ?array $formats = null): array
     {
-        $media = $this->filesystem->getDirectoryRead(DirectoryList::MEDIA);
+        // the directory for writing is the one that also hands out its driver; nothing is written here
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
         $result = ['found' => 0, 'added' => 0, 'full' => false];
         $list = [];
         foreach ($this->pictures($media, $path) as $picture) {
@@ -82,11 +83,11 @@ class Discovery
     /**
      * The pictures to add, one at a time.
      *
-     * @param ReadInterface $media
+     * @param WriteInterface $media
      * @param string|null $path
      * @return \Generator<string>
      */
-    private function pictures(ReadInterface $media, ?string $path): \Generator
+    private function pictures(WriteInterface $media, ?string $path): \Generator
     {
         $starts = $path === null ? $this->settings->roots() : [trim($path, '/')];
         foreach ($starts as $start) {
@@ -114,11 +115,11 @@ class Discovery
     /**
      * The pictures in a folder and the folders below it.
      *
-     * @param ReadInterface $media
+     * @param WriteInterface $media
      * @param string $start
      * @return \Generator<string>
      */
-    private function walk(ReadInterface $media, string $start): \Generator
+    private function walk(WriteInterface $media, string $start): \Generator
     {
         $driver = $media->getDriver();
         $root = rtrim((string) $driver->getRealPath($media->getAbsolutePath()), '/');

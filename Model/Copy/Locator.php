@@ -216,7 +216,8 @@ class Locator
             return null;
         }
         try {
-            $media = $this->filesystem->getDirectoryRead(DirectoryList::MEDIA);
+            // the directory for writing is the one that also hands out its driver
+            $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
             if (!$media->isFile($path)) {
                 return null;
             }

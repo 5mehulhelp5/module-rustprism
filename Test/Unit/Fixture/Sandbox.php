@@ -7,9 +7,11 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Component\ComponentRegistrar;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\PathValidator;
+use Magento\Framework\Filesystem\Directory\Read;
 use Magento\Framework\Filesystem\Directory\Write;
 use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Filesystem\DriverPool;
+use Magento\Framework\Filesystem\File\ReadFactory;
 use Magento\Framework\Filesystem\File\WriteFactory;
 use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\BinaryCheck;
@@ -127,6 +129,7 @@ class Sandbox
         }
         $driver = new File();
         $directories = [];
+        $readOnly = [];
         foreach ([DirectoryList::MEDIA => 'media', DirectoryList::VAR_DIR => 'var'] as $code => $folder) {
             $directories[$code] = new Write(
                 new WriteFactory(new DriverPool()),
@@ -135,12 +138,19 @@ class Sandbox
                 null,
                 new PathValidator($driver)
             );
+            $readOnly[$code] = new Read(
+                new ReadFactory(new DriverPool()),
+                $driver,
+                $this->root . '/' . $folder . '/',
+                new PathValidator($driver)
+            );
         }
-        return new class ($directories) extends Filesystem {
+        return new class ($directories, $readOnly) extends Filesystem {
             /**
              * @param array<string, Write> $directories
+             * @param array<string, Read> $readOnly what the framework hands out for reading: no driver, no writing
              */
-            public function __construct(private readonly array $directories)
+            public function __construct(private readonly array $directories, private readonly array $readOnly)
             {
             }
 
@@ -157,7 +167,7 @@ class Sandbox
              */
             public function getDirectoryRead($directoryCode, $driverCode = DriverPool::FILE)
             {
-                return $this->directories[$directoryCode];
+                return $this->readOnly[$directoryCode];
             }
         };
     }
