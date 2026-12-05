@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:Event/etc/events.xsd">
+    <event name="adminhtml_cache_flush_system">
+        <observer name="storeframe_rustprism_note_page_cache_emptied" instance="Storeframe\Rustprism\Observer\NotePageCacheEmptied"/>
+    </event>
+    <event name="adminhtml_cache_flush_all">
+        <observer name="storeframe_rustprism_note_page_cache_emptied" instance="Storeframe\Rustprism\Observer\NotePageCacheEmptied"/>
+    </event>
+</config>
