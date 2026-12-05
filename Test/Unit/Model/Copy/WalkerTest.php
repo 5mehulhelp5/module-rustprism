@@ -77,6 +77,29 @@ class WalkerTest extends TestCase
         $this->assertSame(['wysiwyg/x.jpg'], $this->walk());
     }
 
+    public function testNamesThatAreNotPlainAreLeftOutAndWhatIsFoundIsWhatAPageMayName(): void
+    {
+        $this->tree();
+        $media = $this->kit->sandbox->root . '/media/';
+        foreach (["wysiwyg/line\nbreak.jpg", "wysiwyg/back\\slash.jpg", "wysiwyg/latin-\xe9.jpg", '-dash/x.jpg',
+            "wysiwyg/tab\there/x.jpg", 'wysiwyg/' . str_repeat('d', 250) . '/' . str_repeat('e', 250) . '/'
+            . str_repeat('f', 250) . '/' . str_repeat('g', 250) . '/' . str_repeat('h', 250) . '/x.jpg'] as $odd) {
+            is_dir(dirname($media . $odd)) || mkdir(dirname($media . $odd), 0777, true);
+            file_put_contents($media . $odd, 'an original');
+        }
+        $this->kit->picture('wysiwyg/-dash-inside.jpg');
+        $this->kit->picture("wysiwyg/caf\u{e9} \u{4e2d}.jpg");
+
+        $found = $this->walk();
+
+        $this->assertCount(12, $found);
+        $this->assertContains('wysiwyg/-dash-inside.jpg', $found);
+        $this->assertContains("wysiwyg/caf\u{e9} \u{4e2d}.jpg", $found);
+        foreach ($found as $path) {
+            $this->assertTrue($this->kit->locator->eligible($path), $path);
+        }
+    }
+
     public function testAWalkGoesOnBehindThePictureAnEarlierOneStoppedAt(): void
     {
         $pictures = $this->tree();

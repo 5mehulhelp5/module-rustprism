@@ -5,6 +5,7 @@ namespace Storeframe\Rustprism\Model\Copy;
 
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
+use Magento\Framework\Filesystem\DriverInterface;
 use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Model\StoreManagerInterface;
@@ -29,7 +30,7 @@ use Magento\Store\Model\StoreManagerInterface;
 class Locator implements ResetAfterRequestInterface
 {
     /** A longer path is left alone. */
-    private const MAX_PATH = 1024;
+    public const MAX_PATH = 1024;
 
     /** What the program converts, by the name of the file. */
     private const EXTENSIONS = ['jpg', 'jpeg', 'png'];
@@ -58,6 +59,16 @@ class Locator implements ResetAfterRequestInterface
      * @var array<string, int|null> the modification time of originals looked at for this request
      */
     private array $originals = [];
+
+    /**
+     * @var DriverInterface|null the driver of the media directory
+     */
+    private ?DriverInterface $driver = null;
+
+    /**
+     * @var string the absolute path of the media directory, with a slash at its end
+     */
+    private string $root = '';
 
     /**
      * @param StoreManagerInterface $storeManager
@@ -133,11 +144,34 @@ class Locator implements ResetAfterRequestInterface
      */
     public function eligible(string $path): bool
     {
-        if (!$this->plain($path) || $this->excluded($path)) {
-            return false;
-        }
-        $dot = strrpos($path, '.');
-        return $dot !== false && in_array(strtolower(substr($path, $dot + 1)), self::EXTENSIONS, true);
+        return $this->picture($path) && $this->plain($path) && !$this->excluded($path);
+    }
+
+    /**
+     * Whether a name is the name of a picture the program converts.
+     *
+     * @param string $name a file name or a path
+     * @return bool
+     */
+    public function picture(string $name): bool
+    {
+        $dot = strrpos($name, '.');
+        return $dot !== false && in_array(strtolower(substr($name, $dot + 1)), self::EXTENSIONS, true);
+    }
+
+    /**
+     * Whether a walk leaves out an entry of a folder: what excluded() and plain() say, for one name.
+     *
+     * @param string $name the name of the entry
+     * @param bool $top whether the folder is the media directory itself
+     * @return bool
+     */
+    public function skipped(string $name, bool $top): bool
+    {
+        return $name === self::TEMPORARY
+            || ($top && ($name === Settings::COPY_FOLDER || in_array($name, self::EXCLUDED, true) || $name[0] === '-'))
+            || preg_match('~[\x00-\x1f\x7f\\\\]~', $name) === 1
+            || !mb_check_encoding($name, 'UTF-8');
     }
 
     /**
@@ -214,7 +248,8 @@ class Locator implements ResetAfterRequestInterface
     /**
      * The size and modification time of a regular file under the media directory.
      *
-     * Null when it is not there.
+     * Null when it is not there. The path is one this class found plain, or one a walk of the
+     * directory gave: it is handed to the directory's driver as it is, which is one system call.
      *
      * @param string $path
      * @return array{size:int, mtime:int}|null
@@ -222,7 +257,12 @@ class Locator implements ResetAfterRequestInterface
     public function stat(string $path): ?array
     {
         try {
-            $stat = $this->filesystem->getDirectoryRead(DirectoryList::MEDIA)->stat($path);
+            if ($this->driver === null) {
+                $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+                $this->root = rtrim($media->getAbsolutePath(), '/') . '/';
+                $this->driver = $media->getDriver();
+            }
+            $stat = $this->driver->stat($this->root . $path);
         } catch (\Throwable $e) {
             return null;
         }

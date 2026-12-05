@@ -13,7 +13,7 @@ use Magento\Framework\Filesystem\Directory\WriteInterface;
  *
  * Folders are read one at a time, in the order of their names, so the memory in use does not grow
  * with the number of pictures and a walk can go on after any picture it stopped at. Each entry is
- * looked at once (one `stat`). The copy folder, Magento's temporary and import folders and the
+ * looked at once (one `stat`, through the directory's driver). The copy folder, Magento's temporary and import folders and the
  * folders the web server does not hand out are never entered (Model/Copy/Locator), and neither is a
  * folder that is a link: its pictures are found where they really are, and a link that leads back up
  * never ends.
@@ -102,7 +102,7 @@ class Walker
                 }
             }
             $path = $prefix . $name;
-            if ($this->locator->excluded($path)) {
+            if ($this->locator->skipped($name, $folder === '') || strlen($path) > Locator::MAX_PATH) {
                 continue;
             }
             try {
@@ -112,7 +112,7 @@ class Walker
             }
             $type = (int) $stat['mode'] & self::TYPE_MASK;
             if ($type === self::TYPE_FILE) {
-                if ($this->locator->eligible($path)) {
+                if ($this->locator->picture($name)) {
                     yield $path => ['size' => (int) $stat['size'], 'mtime' => (int) $stat['mtime']];
                 }
             } elseif ($type === self::TYPE_FOLDER && $depth < self::MAX_DEPTH
@@ -167,11 +167,11 @@ class Walker
                 if ($type === self::TYPE_FOLDER && $depth < self::MAX_DEPTH
                     && $driver->getRealPath($root . '/' . $path) === $root . '/' . $path) {
                     if ($this->cleanFolder($media, $root, $path, $depth + 1, $removed)) {
-                        $media->delete($path);
+                        $driver->deleteDirectory($root . '/' . $path);
                         continue;
                     }
                 } elseif ($type === self::TYPE_FILE && $this->obsolete($path, $name, (int) $stat['mtime'])) {
-                    $media->delete($path);
+                    $driver->deleteFile($root . '/' . $path);
                     $removed++;
                     continue;
                 }
