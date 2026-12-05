@@ -48,6 +48,7 @@ draws it, in the same run, and nothing else changes:
 |---|---|
 | the setting is on | the module does nothing |
 | the binary is present, executable, matches its sha256 pin and reports the accepted version (checked once per process) | every picture by the framework |
+| PHP can start a program (`proc_open` and its companions are not in `disable_functions`) | every picture by the framework |
 | media files are plain files on the local file system (no database storage, no other storage driver) | every picture by the framework |
 | the configured image adapter is GD2 | every picture by the framework |
 | the original is a JPEG or a PNG by its content | that original by the framework |
@@ -58,7 +59,9 @@ draws it, in the same run, and nothing else changes:
 The program refuses what it cannot reproduce exactly (for example palette PNGs and CMYK JPEGs; the list
 is in `rust/README.md`) instead of approximating it.
 
-Errors are reported where the framework reports them: the resize command lists a failed original with
+The module's own steps never fail a picture: whatever goes wrong in its checks, in running the program
+or in reading its answer is caught, logged as a warning and the framework draws. Errors of the
+framework's own drawing are not touched and are reported where the framework reports them: the resize command lists a failed original with
 its message and goes on with the next one; a first request or a queue message gets the framework's
 exception. If the resize service itself throws, the pictures recorded so far are dropped, so nothing
 carries over into a later call.

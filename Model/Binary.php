@@ -72,13 +72,29 @@ class Binary
      */
     public function problem(): ?string
     {
-        $problem = $this->fileProblem();
+        $problem = $this->startProblem() ?? $this->fileProblem();
         if ($problem !== null) {
             return $problem;
         }
         $version = $this->askVersion();
         if ($version !== self::ACCEPTED_VERSION) {
             return sprintf('binary version "%s" is not the accepted "%s"', (string) $version, self::ACCEPTED_VERSION);
+        }
+        return null;
+    }
+
+    /**
+     * Null when this PHP can start a program; otherwise why not.
+     *
+     * @return string|null
+     */
+    private function startProblem(): ?string
+    {
+        $disabled = array_map('trim', explode(',', strtolower((string) ini_get('disable_functions'))));
+        foreach (['proc_open', 'proc_get_status', 'proc_terminate', 'proc_close'] as $function) {
+            if (!function_exists($function) || in_array($function, $disabled, true)) {
+                return 'PHP cannot start a program: ' . $function . ' is disabled';
+            }
         }
         return null;
     }
@@ -121,7 +137,7 @@ class Binary
      */
     public function version(): ?string
     {
-        return $this->fileProblem() === null ? $this->askVersion() : null;
+        return ($this->startProblem() ?? $this->fileProblem()) === null ? $this->askVersion() : null;
     }
 
     /**
@@ -146,7 +162,6 @@ class Binary
      * @param int $threads
      * @param int|null $maxSourcePixels
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
-     * @throws \JsonException when a path cannot be written as JSON
      */
     public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null): array
     {
@@ -154,7 +169,11 @@ class Binary
         foreach ($jobs as $job) {
             $sizes += count($job['sizes']);
         }
-        $input = json_encode(['jobs' => $jobs], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        $input = json_encode(['jobs' => $jobs], JSON_UNESCAPED_SLASHES);
+        if (!is_string($input)) {
+            return ['exit' => -1, 'stdout' => '', 'stderr' => 'the job list cannot be written as JSON: '
+                . json_last_error_msg(), 'seconds' => 0.0];
+        }
         $args = $threads > 0 ? ['--threads', (string) $threads] : [];
         if ($maxSourcePixels !== null) {
             array_push($args, '--max-source-pixels', (string) max(0, $maxSourcePixels));
@@ -166,7 +185,8 @@ class Binary
      * Runs the binary with the given arguments (no shell) and collects its output.
      *
      * The input, when given, is put in an unnamed temporary file that becomes the program's standard
-     * input, so a program that never reads cannot block this process.
+     * input, so a program that never reads cannot block this process. Nothing is thrown from here:
+     * whatever goes wrong is an answer with exit -1 and the reason.
      *
      * @param list<string> $args
      * @param int $timeout
@@ -174,6 +194,28 @@ class Binary
      * @return array{exit:int, stdout:string, stderr:string, seconds:float}
      */
     private function run(array $args, int $timeout, ?string $input = null): array
+    {
+        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];
+        $problem = $this->startProblem();
+        if ($problem !== null) {
+            return $failed($problem);
+        }
+        try {
+            return $this->start($args, $timeout, $input);
+        } catch (\Throwable $e) {
+            return $failed('the program could not be run: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Starts the binary and waits for it; see run().
+     *
+     * @param list<string> $args
+     * @param int $timeout
+     * @param string|null $input
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float}
+     */
+    private function start(array $args, int $timeout, ?string $input): array
     {
         $start = microtime(true);
         $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0];

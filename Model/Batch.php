@@ -18,6 +18,11 @@ use Storeframe\Rustprism\Model\Image\Adapter;
  * and every picture when the program's answer cannot be used, is drawn by a real image of the
  * framework with the recorded calls, in the recorded order. As in the resize service, the first error
  * of an original ends the framework's drawing for that original; the error is returned, not thrown.
+ *
+ * Whatever the module's own steps throw (running the program, reading its answer, keeping the counts)
+ * is caught and the framework draws. What the framework's own drawing or another module's save hook
+ * throws is not touched: an exception is returned for its original as the resize service would
+ * report it, and anything else passes through as it would from the framework.
  */
 class Batch
 {
@@ -167,7 +172,13 @@ class Batch
         }
         $counts = ['asked' => count($jobs), 'drawn' => 0, 'refused' => 0, 'failed' => 0, 'missing' => 0,
             'by_core' => 0, 'seconds' => 0.0];
-        $drawn = $this->draw($jobs, $counts);
+        try {
+            $drawn = $this->draw($jobs, $counts);
+        } catch (\Throwable $e) {
+            // the module's own steps never fail a picture: the framework draws all of them
+            $this->warn('the program could not be used, the framework draws: ' . $e->getMessage());
+            $drawn = [];
+        }
         $failures = [];
         foreach ($jobs as $index => $job) {
             $original = $job['original'];
@@ -182,8 +193,27 @@ class Batch
                 $failures[$original] ??= $e;
             }
         }
-        $this->lastRun->add($counts + ['errors' => count($failures)]);
+        try {
+            $this->lastRun->add($counts + ['errors' => count($failures)]);
+        } catch (\Throwable $e) {
+            $this->warn('the counts of the run could not be kept: ' . $e->getMessage());
+        }
         return $failures;
+    }
+
+    /**
+     * Logs a warning; a logger that fails is ignored.
+     *
+     * @param string $message
+     * @return void
+     */
+    private function warn(string $message): void
+    {
+        try {
+            $this->logger->warning('rustprism: ' . $message);
+        } catch (\Throwable $e) {
+            return;
+        }
     }
 
     /**
@@ -271,12 +301,7 @@ class Batch
      */
     private function ask(array $list, array $order, array $jobs, array &$counts): ?array
     {
-        try {
-            $answer = $this->binary->draw($list, $this->readiness->threads(), $this->sourceLimit->pixels());
-        } catch (\Exception $e) {
-            $this->logger->warning('rustprism: the program could not be run, the framework draws: ' . $e->getMessage());
-            return null;
-        }
+        $answer = $this->binary->draw($list, $this->readiness->threads(), $this->sourceLimit->pixels());
         $counts['seconds'] = $answer['seconds'];
         $report = $answer['exit'] === 0 ? json_decode($answer['stdout'], true) : null;
         $results = is_array($report) ? ($report['results'] ?? null) : null;
@@ -284,11 +309,12 @@ class Batch
             && Binary::ACCEPTED_VERSION === 'rustprism ' . ($report['version'] ?? '')
             && count($results) === count($order);
         foreach ($usable ? $order : [] as $position => $index) {
-            $usable = $usable && ($results[$position]['target'] ?? null) === $jobs[$index]['target'];
+            $result = $results[$position] ?? null;
+            $usable = $usable && is_array($result) && ($result['target'] ?? null) === $jobs[$index]['target'];
         }
         if (!$usable) {
-            $this->logger->warning(sprintf(
-                'rustprism: the program\'s answer cannot be used (exit %d), the framework draws: %s',
+            $this->warn(sprintf(
+                'the program\'s answer cannot be used (exit %d), the framework draws: %s',
                 $answer['exit'],
                 substr(trim($answer['stderr']) ?: trim($answer['stdout']), 0, 300)
             ));

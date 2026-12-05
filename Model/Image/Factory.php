@@ -39,27 +39,47 @@ class Factory extends ImageFactory
     /**
      * The recording image for a picture the program can draw; otherwise the framework's image.
      *
+     * Nothing of the module's own checks can fail the call: whatever they throw, the framework's
+     * factory answers, with its own errors.
+     *
      * @param string|null $fileName
      * @param string|null $adapterName
      * @return \Magento\Framework\Image
      */
     public function create($fileName = null, $adapterName = null)
     {
-        if (!is_string($fileName) || $fileName === '' || !empty($adapterName)
-            || !$this->batch->accepts() || !$this->readiness->ready()
-        ) {
-            return parent::create($fileName, $adapterName);
+        if (is_string($fileName) && $fileName !== '' && empty($adapterName)) {
+            try {
+                $recording = $this->recording($fileName);
+            } catch (\Throwable $e) {
+                $recording = null;
+            }
+            if ($recording !== null) {
+                return $recording;
+            }
         }
-        try {
-            $adapter = $this->objectManager->create(Adapter::class);
-            $adapter->open($fileName);
-            $type = $adapter->getImageType();
-        } catch (\Exception $e) {
-            // a file that cannot be looked at: the framework's image reports it in its own words
-            return parent::create($fileName, $adapterName);
+        return parent::create($fileName, $adapterName);
+    }
+
+    /**
+     * The recording image when a batch is open, the program may draw and the file is a JPEG or a PNG.
+     *
+     * A file that cannot be looked at throws here; the framework's image then reports it in its own
+     * words.
+     *
+     * @param string $fileName
+     * @return RecordingImage|null
+     */
+    private function recording(string $fileName): ?RecordingImage
+    {
+        if (!$this->batch->accepts() || !$this->readiness->ready()) {
+            return null;
         }
+        $adapter = $this->objectManager->create(Adapter::class);
+        $adapter->open($fileName);
+        $type = $adapter->getImageType();
         if ($type !== IMAGETYPE_JPEG && $type !== IMAGETYPE_PNG) {
-            return parent::create($fileName, $adapterName);
+            return null;
         }
         return $this->objectManager->create(RecordingImage::class, ['adapter' => $adapter, 'fileName' => $fileName]);
     }

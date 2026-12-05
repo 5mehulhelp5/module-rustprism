@@ -53,13 +53,16 @@ class FactoryTest extends TestCase
         $this->sandbox->remove();
     }
 
-    private function factory(bool $ready = true, bool $accepts = true): Factory
+    private function factory(bool $ready = true, bool $accepts = true, ?\Throwable $readyError = null): Factory
     {
         $batch = $this->createStub(Batch::class);
         $batch->method('accepts')->willReturn($accepts);
         $readiness = $this->createStub(Readiness::class);
-        $readiness->method('ready')->willReturnCallback(function () use ($ready): bool {
+        $readiness->method('ready')->willReturnCallback(function () use ($ready, $readyError): bool {
             $this->readyAsked++;
+            if ($readyError !== null) {
+                throw $readyError;
+            }
             return $ready;
         });
         $coreAdapterFactory = $this->createStub(AdapterFactory::class);
@@ -121,6 +124,30 @@ class FactoryTest extends TestCase
         $this->assertCore($factory->create($source), $source);
         $this->assertSame(0, $this->objectManager->count(Adapter::class));
         $this->assertSame([null], $this->coreAdapters);
+    }
+
+    public function testAnErrorOfTheModulesOwnChecksGivesTheFrameworksImage(): void
+    {
+        $source = $this->sandbox->original('a.jpg');
+        foreach ([new \Error('Call to undefined function proc_open()'), new \RuntimeException('no')] as $error) {
+            $factory = $this->factory(readyError: $error);
+
+            $this->assertCore($factory->create($source), $source);
+        }
+    }
+
+    public function testAnErrorWhileBuildingTheRecordingImageGivesTheFrameworksImage(): void
+    {
+        $factory = $this->factory();
+        $source = $this->sandbox->original('a.jpg');
+        $this->objectManager->set(RecordingImage::class, static function (): object {
+            throw new \TypeError('the recording image could not be built');
+        });
+
+        $image = $factory->create($source);
+
+        $this->assertInstanceOf(CoreImage::class, $image);
+        $this->assertSame($source, $image->fileName);
     }
 
     public function testOutsideABatchItGivesTheFrameworksImageWithoutAskingReadiness(): void

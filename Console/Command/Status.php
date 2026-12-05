@@ -54,7 +54,12 @@ class Status extends Command
         $enabled = $this->readiness->enabled();
         $threads = $this->readiness->threads();
         $output->writeln('binary:        ' . $this->binary->path());
-        $output->writeln('version:       ' . ($this->binary->version() ?? 'unavailable')
+        try {
+            $version = $this->binary->version();
+        } catch (\Throwable $e) {
+            $version = null;
+        }
+        $output->writeln('version:       ' . ($version ?? 'unavailable')
             . ' (accepted: ' . Binary::ACCEPTED_VERSION . ')');
         $output->writeln('binary check:  ' . ($problems['binary check: '] ?? 'ok'));
         $output->writeln('setting:       ' . ($enabled ? 'on' : 'off') . ' (' . Readiness::XML_PATH_ENABLED . ')'

@@ -337,6 +337,68 @@ class BatchTest extends TestCase
         $this->assertStringContainsString('rustprism', $this->logged[0]);
     }
 
+    public function testAnErrorOfTheModulesOwnMachineryLeavesEverythingToTheFramework(): void
+    {
+        $binary = $this->createStub(Binary::class);
+        $binary->method('draw')->willThrowException(new \Error('Call to undefined function proc_open()'));
+        $this->batch = $this->batch($binary);
+        $one = $this->record('a.jpg', 'one');
+        $two = $this->record('b.jpg', 'two');
+
+        $this->assertSame([], $this->batch->flush());
+
+        $this->assertSame(['save ' . $one, 'save ' . $two], $this->core->log->lines);
+        $this->assertStringEqualsFile($one, 'drawn by the framework');
+        $this->assertCount(1, $this->logged);
+        $this->assertStringContainsString('proc_open', $this->logged[0]);
+    }
+
+    public function testAnAnswerOfTheWrongShapeLeavesEverythingToTheFramework(): void
+    {
+        foreach (['scalars', 'noresults', 'list'] as $mode) {
+            $this->sandbox->binaryMode($mode);
+            $this->core->log->lines = [];
+            $one = $this->record('a.jpg', $mode . '-one');
+
+            $this->assertSame([], $this->batch->flush(), $mode);
+
+            $this->assertSame(['save ' . $one], $this->core->log->lines, $mode);
+        }
+    }
+
+    public function testCountsThatCannotBeKeptDoNotGetInTheWay(): void
+    {
+        $lastRun = $this->createStub(LastRun::class);
+        $lastRun->method('add')->willThrowException(new \TypeError('the counts could not be kept'));
+        $readiness = $this->createStub(Readiness::class);
+        $this->batch = new Batch(
+            $this->sandbox->binary(),
+            $this->core,
+            $readiness,
+            $lastRun,
+            new NullLogger(),
+            new SourceLimit('-1')
+        );
+        $target = $this->record('a.jpg', 'one');
+
+        $this->assertSame([], $this->batch->flush());
+        $this->assertStringEqualsFile($target, 'drawn by the program');
+    }
+
+    public function testAnErrorOfTheFrameworksOwnDrawingSurfacesAsTheFrameworkRaisesIt(): void
+    {
+        $this->record('a.jpg', 'one', 'refuse-a.jpg');
+        $error = new \TypeError('imagecopyresampled(): Argument #1 ($dst_image) must be of type GdImage');
+        $this->core->openErrors[$this->sandbox->root . '/media/catalog/product/a.jpg'] = $error;
+
+        try {
+            $this->batch->flush();
+            $this->fail('the error of the framework\'s own drawing was swallowed');
+        } catch (\TypeError $thrown) {
+            $this->assertSame($error, $thrown);
+        }
+    }
+
     public function testABinaryThatIsGoneAtRunTimeLeavesEverythingToTheFramework(): void
     {
         $this->batch = $this->batch($this->sandbox->binaryWithoutFile());

@@ -118,7 +118,8 @@ class Sandbox
      * input answered with one result per size. The target's file name decides the result: `refuse*` is
      * refused, `fail*` fails, `vanish*` is reported drawn without a file, anything else is written with
      * mode 0600. It keeps its last arguments and input next to itself. A file `mode` next to it changes
-     * the whole answer: `exit2`, `garbage`, `otherversion`, `short` (one result too few).
+     * the whole answer: `exit2`, `garbage`, `otherversion`, `short` (one result too few), `scalars` (results that are
+     * numbers), `noresults` (results that are no list), `list` (an answer that is a plain list).
      *
      * @param string $version what `--version` prints
      * @return Binary
@@ -164,6 +165,17 @@ class Sandbox
             }
             if ($mode === 'short') {
                 array_pop($results);
+            }
+            if ($mode === 'scalars') {
+                $results = array_fill(0, count($results), 7);
+            }
+            if ($mode === 'noresults') {
+                echo json_encode(['version' => '0.1.0', 'results' => 'none']), "\n";
+                exit(0);
+            }
+            if ($mode === 'list') {
+                echo json_encode([1, 2, 3]), "\n";
+                exit(0);
             }
             echo json_encode(['version' => $mode === 'otherversion' ? '9.9.9' : '0.1.0', 'results' => $results]), "\n";
             PHP;

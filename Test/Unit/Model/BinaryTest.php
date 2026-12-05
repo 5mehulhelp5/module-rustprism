@@ -129,6 +129,46 @@ class BinaryTest extends TestCase
         $this->assertSame(['--threads', '3'], $this->sandbox->lastArgs());
     }
 
+    /**
+     * Runs a script in a PHP that has proc_open disabled and returns what it printed as JSON.
+     *
+     * @param string $body statements; `$sandbox` is a Sandbox and `$say` the value to print
+     * @return mixed
+     */
+    private function withoutProcOpen(string $body)
+    {
+        $autoload = dirname((new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(), 2)
+            . '/autoload.php';
+        $script = $this->sandbox->root . '/without-proc-open.php';
+        file_put_contents($script, '<?php require $argv[1];'
+            . '$sandbox = new \\' . Sandbox::class . '();'
+            . 'try {' . $body . ' echo json_encode($say); } finally { $sandbox->remove(); }');
+        $run = proc_open(
+            [PHP_BINARY, '-d', 'disable_functions=proc_open', '-d', 'display_errors=stderr', $script, $autoload],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        $out = stream_get_contents($pipes[1]);
+        $err = stream_get_contents($pipes[2]);
+        $this->assertSame(0, proc_close($run), $err . $out);
+        return json_decode((string) $out, true);
+    }
+
+    public function testWithoutProcOpenTheBinaryHasAProblemAndNothingIsThrown(): void
+    {
+        $said = $this->withoutProcOpen(
+            '$binary = $sandbox->binary();'
+            . '$say = [function_exists("proc_open"), $binary->problem(), $binary->version(),'
+            . ' $binary->draw([["source" => "/a.jpg", "sizes" => []]])];'
+        );
+
+        $this->assertFalse($said[0], 'the script really ran without proc_open');
+        $this->assertSame('PHP cannot start a program: proc_open is disabled', $said[1]);
+        $this->assertNull($said[2]);
+        $this->assertSame(-1, $said[3]['exit']);
+        $this->assertSame('PHP cannot start a program: proc_open is disabled', $said[3]['stderr']);
+    }
+
     public function testAPixelCapIsPassedOnlyWhenGiven(): void
     {
         $binary = $this->sandbox->binary();

@@ -64,6 +64,27 @@ class StatusTest extends TestCase
         $this->assertSame(1, $tester->getStatusCode());
     }
 
+    public function testAVersionThatCannotBeAskedDoesNotStopTheCommand(): void
+    {
+        $readiness = $this->createStub(Readiness::class);
+        $readiness->method('enabled')->willReturn(true);
+        $readiness->method('binaryProblem')->willReturn('PHP cannot start a program: proc_open is disabled');
+        $binary = $this->createStub(Binary::class);
+        $binary->method('path')->willReturn('/module/bin/rustprism-x86_64');
+        $binary->method('version')->willThrowException(new \Error('Call to undefined function proc_open()'));
+        $tester = new CommandTester(new Status($readiness, $binary, $this->createStub(LastRun::class)));
+
+        $tester->execute([]);
+
+        $this->assertStringContainsString('version:       unavailable', $tester->getDisplay());
+        $this->assertStringContainsString(
+            'binary check:  PHP cannot start a program: proc_open is disabled',
+            $tester->getDisplay()
+        );
+        $this->assertStringContainsString('result:        NOT ACTIVE', $tester->getDisplay());
+        $this->assertSame(1, $tester->getStatusCode());
+    }
+
     public function testSwitchedOffIsNotAProblem(): void
     {
         $tester = $this->show(['enabled' => false, 'binary' => 'binary missing: /module/bin/rustprism-x86_64']);
