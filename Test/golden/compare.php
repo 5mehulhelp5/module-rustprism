@@ -10,6 +10,24 @@
  * chroma sampling; PNG with the same colour type and interlacing; file size from -40 % to +15 %.
  * A size the Rust side refuses is listed and not compared: the caller draws it with its own image code.
  *
+ * On top of those, a local limit ("block"): the picture area is cut into blocks of 8 x 8 pixels, counted
+ * from its top left corner, a narrower rest at the right or bottom joined to the block before it, and in
+ * no block may the mean absolute difference of any channel be more than BLOCK_LIMIT_JPEG or
+ * BLOCK_LIMIT_PNG. A few wrong rows or a wrong patch cannot hide in a block as they can in the mean and
+ * the 99th percentile of a whole picture.
+ *
+ * The block limits were fixed before any result was looked at, from what the two sides may differ by:
+ * - PNG is lossless, so the only difference is the rounding of the scaled value, one level either way,
+ *   and with an alpha channel the rounding of the opacity that weighs the colours, one more: 2.
+ * - JPEG at quality 80 or more (the cases use 80 and 100): the two sides quantize with the same tables,
+ *   and inputs one level apart can put a coefficient into the neighbouring step. At quality 80 the
+ *   coarsest chroma step is 40 (99 x 0.4) and the coarsest luma step 48 (121 x 0.4). One coefficient a
+ *   step apart changes its block by a cosine pattern of amplitude step / 4 with a mean absolute value
+ *   of (2 / pi)^2 = 0.405 of that: 4.9 levels for luma, and 4.05 for chroma, which reaches blue with
+ *   the factor 1.772, so 7.2. One such luma and one such chroma coefficient in the same block add in
+ *   quadrature to 8.7, and one level of scaling rounding makes 9.7: 10.
+ * A real case above its limit is a finding to report, not a reason to raise the limit.
+ *
  * The check outside the picture area is literal: every frame pixel of the decoded files ("frame", the
  * largest difference). A JPEG is compared after decoding, where the blocks next to the picture carry
  * the picture's rounding into the frame. For information only, three more columns split a JPEG's frame
@@ -24,6 +42,9 @@ const MEAN_LIMIT = 2.0;
 const P99_LIMIT = 16;
 const SIZE_LOW = 0.60;
 const SIZE_HIGH = 1.15;
+const BLOCK = 8;
+const BLOCK_LIMIT_JPEG = 10.0;
+const BLOCK_LIMIT_PNG = 2.0;
 
 function pixels(string $file): array
 {
@@ -88,6 +109,42 @@ function inside(string $a, string $b, int $width, array $rect): array
         $worstP99 = max($worstP99, (int)$p99);
     }
     return [$worstMean, $worstP99];
+}
+
+/**
+ * The largest mean absolute difference of one channel in one block of the rectangle, with the block's
+ * left and top pixel: blocks of BLOCK x BLOCK pixels from the rectangle's top left corner, a narrower
+ * rest at the right or bottom joined to the block before it.
+ */
+function blocks(string $a, string $b, int $width, array $rect): array
+{
+    [$x0, $y0, $w, $h] = $rect;
+    $across = max(1, intdiv($w, BLOCK));
+    $down = max(1, intdiv($h, BLOCK));
+    $sums = array_fill(0, $across * $down * 4, 0);
+    $counts = array_fill(0, $across * $down, 0);
+    for ($y = 0; $y < $h; $y++) {
+        $rowA = unpack('C*', substr($a, (($y0 + $y) * $width + $x0) * 4, $w * 4));
+        $rowB = unpack('C*', substr($b, (($y0 + $y) * $width + $x0) * 4, $w * 4));
+        $row = min(intdiv($y, BLOCK), $down - 1) * $across;
+        for ($x = 0; $x < $w; $x++) {
+            $block = $row + min(intdiv($x, BLOCK), $across - 1);
+            $counts[$block]++;
+            for ($c = 0; $c < 4; $c++) {
+                $sums[$block * 4 + $c] += abs($rowA[$x * 4 + $c + 1] - $rowB[$x * 4 + $c + 1]);
+            }
+        }
+    }
+    $worst = [0.0, $x0, $y0];
+    foreach ($counts as $block => $count) {
+        for ($c = 0; $c < 4; $c++) {
+            $mean = $sums[$block * 4 + $c] / $count;
+            if ($mean > $worst[0]) {
+                $worst = [$mean, $x0 + ($block % $across) * BLOCK, $y0 + intdiv($block, $across) * BLOCK];
+            }
+        }
+    }
+    return $worst;
 }
 
 /**
@@ -162,17 +219,18 @@ $refused = 0;
 $meanSum = 0.0;
 $meanMax = 0.0;
 $p99Max = 0;
+$blockMax = ['jpeg' => [0.0, '-'], 'png' => [0.0, '-']];
 foreach ($gd as $i => $core) {
     $ours = $rust[$i];
     $name = basename($core['target']);
     if ($ours['status'] !== 'ok') {
         $refused++;
-        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', $ours['status'] . ': ' . ($ours['reason'] ?? ''), $core['status'] === 'ok' ? 'core draws it' : 'core: ' . $core['status']];
+        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', $ours['status'] . ': ' . ($ours['reason'] ?? ''), $core['status'] === 'ok' ? 'core draws it' : 'core: ' . $core['status']];
         continue;
     }
     if ($core['status'] !== 'ok') {
         $broken++;
-        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', 'drawn where core fails', 'FAIL'];
+        $rows[] = [$name, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', 'drawn where core fails', 'FAIL'];
         continue;
     }
     $compared++;
@@ -183,24 +241,30 @@ foreach ($gd as $i => $core) {
     $ratio = filesize($ours['target']) / filesize($core['target']);
     if ([$width, $height] !== [$ourWidth, $ourHeight]) {
         $broken++;
-        $rows[] = [$name, "{$width}x{$height} != {$ourWidth}x{$ourHeight}", '-', '-', '-', '-', '-', '-', '-', '-', sprintf('%.2f', $ratio), $formatB, 'FAIL'];
+        $rows[] = [$name, "{$width}x{$height} != {$ourWidth}x{$ourHeight}", '-', '-', '-', '-', '-', '-', '-', '-', '-', sprintf('%.2f', $ratio), $formatB, 'FAIL'];
         continue;
     }
     $picture = [$core['dst_x'], $core['dst_y'], $core['dst_width'], $core['dst_height']];
     [$mean, $p99] = inside($a, $b, $width, $picture);
     $jpeg = str_starts_with($formatA, 'jpeg');
+    [$block, $blockX, $blockY] = blocks($a, $b, $width, $picture);
+    $kind = $jpeg ? 'jpeg' : 'png';
+    if ($block > $blockMax[$kind][0]) {
+        $blockMax[$kind] = [$block, sprintf('%s at %d,%d', $name, $blockX, $blockY)];
+    }
     [$frame, $far, $near, $near99, $differing, $reach] = frame($a, $b, $width, $height, $picture, 8);
-    $ok = $mean <= MEAN_LIMIT && $p99 <= P99_LIMIT && $frame === 0 && $formatA === $formatB
+    $ok = $mean <= MEAN_LIMIT && $p99 <= P99_LIMIT && $block <= ($jpeg ? BLOCK_LIMIT_JPEG : BLOCK_LIMIT_PNG)
+        && $frame === 0 && $formatA === $formatB
         && (!$jpeg || str_starts_with($formatB, 'jpeg progressive')) && $ratio >= SIZE_LOW && $ratio <= SIZE_HIGH;
     $broken += $ok ? 0 : 1;
     $meanSum += $mean;
     $meanMax = max($meanMax, $mean);
     $p99Max = max($p99Max, $p99);
-    $rows[] = [$name, "{$width}x{$height}", sprintf('%.2f', $mean), (string)$p99, (string)$frame, $jpeg ? (string)$far : '-', $jpeg ? (string)$near : '-', $jpeg ? (string)$near99 : '-', $jpeg ? (string)$differing : '-', $jpeg ? (string)$reach : '-', sprintf('%.2f', $ratio), $formatB . ($formatA === $formatB ? '' : " (core: $formatA)"), $ok ? 'ok' : 'FAIL'];
+    $rows[] = [$name, "{$width}x{$height}", sprintf('%.2f', $mean), (string)$p99, sprintf('%.2f', $block), (string)$frame, $jpeg ? (string)$far : '-', $jpeg ? (string)$near : '-', $jpeg ? (string)$near99 : '-', $jpeg ? (string)$differing : '-', $jpeg ? (string)$reach : '-', sprintf('%.2f', $ratio), $formatB . ($formatA === $formatB ? '' : " (core: $formatA)"), $ok ? 'ok' : 'FAIL'];
 }
 
 if (!$summary) {
-    array_unshift($rows, ['size', 'dimensions', 'mean', 'p99', 'frame', 'far', 'near', 'near99', 'differ', 'reach', 'bytes', 'format', 'verdict']);
+    array_unshift($rows, ['size', 'dimensions', 'mean', 'p99', 'block', 'frame', 'far', 'near', 'near99', 'differ', 'reach', 'bytes', 'format', 'verdict']);
     $widths = [];
     foreach ($rows as $row) {
         foreach ($row as $c => $cell) {
@@ -212,12 +276,19 @@ if (!$summary) {
     }
 }
 printf(
-    "compared %d, refused %d, broken %d; mean of means %.3f, worst mean %.2f, worst p99 %d\n",
+    "compared %d, refused %d, broken %d; mean of means %.3f, worst mean %.2f, worst p99 %d; "
+    . "worst block JPEG %.2f of %.0f (%s), PNG %.2f of %.0f (%s)\n",
     $compared,
     $refused,
     $broken,
     $compared ? $meanSum / $compared : 0,
     $meanMax,
-    $p99Max
+    $p99Max,
+    $blockMax['jpeg'][0],
+    BLOCK_LIMIT_JPEG,
+    $blockMax['jpeg'][1],
+    $blockMax['png'][0],
+    BLOCK_LIMIT_PNG,
+    $blockMax['png'][1]
 );
 exit($broken ? 1 : 0);
