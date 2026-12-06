@@ -305,6 +305,8 @@ still fewer bytes than without the copies (189 KB against 276 KB).
   page, whether or not the image is near the viewport, and asks for it again when the image comes
   into view. Other engines keep loading such images lazily.
 
+What was investigated, what was measured and what did not work: [RESEARCH.md](RESEARCH.md).
+
 ## For developers
 
 PHP unit tests are PHPUnit tests (PHPUnit 9.6 to 12) in the Magento layout. They need no binary and
