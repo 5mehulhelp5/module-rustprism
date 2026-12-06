@@ -1,13 +1,11 @@
-//! Reading an original: what its header says, what is refused, its decoded pixels, and how a file
-//! is written in one step.
+//! Reading an original: what its header says, what is refused, and its decoded pixels.
 
-use std::fs;
-use std::io::{self, Cursor, Write};
-use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::ffi::c_int;
+use std::io::{self, Cursor};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use mozjpeg_sys::{jpeg_common_struct, jpeg_error_mgr};
 
 use crate::job::{Stop, failed, refused};
 
@@ -51,6 +49,11 @@ impl Header {
         };
         self.pixels().saturating_mul(per_pixel)
     }
+
+    /// The decoded pixels in bytes: three each, four with an alpha channel.
+    pub fn pixel_bytes(&self) -> u64 {
+        self.pixels().saturating_mul(if self.alpha { 4 } else { 3 })
+    }
 }
 
 /// A decoded original: 8-bit RGB, or RGBA when the file has an alpha channel.
@@ -80,32 +83,31 @@ fn be16(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// Refuses every JPEG this decoder is not known to read faithfully: anything but 8-bit baseline or
-/// progressive with one or three components, RGB stored without a colour transform, and a file
-/// without its end marker (a damaged file). Returns the width
-/// and height of the frame header and whether the file is progressive.
+/// progressive with one or three components, and RGB stored without a colour transform. Segments
+/// that do not follow one another to the first scan are a damaged file, which fails. Only the
+/// segments before the first scan are read; whether the picture data is whole is for the decoder to
+/// say. Returns the width and height of the frame header and whether the file is progressive.
 fn check_jpeg(bytes: &[u8]) -> Result<(u32, u32, bool), Stop> {
     let inexact = || refused("jpeg_not_exact");
-    if !bytes.ends_with(&[0xFF, 0xD9]) {
-        return Err(inexact());
-    }
+    let damaged = || failed("jpeg header unreadable");
     let (mut at, mut frame, mut adobe_transform) = (2, None, None);
     let mut size = (0, 0, false);
     loop {
         if bytes.get(at) != Some(&0xFF) {
-            return Err(inexact());
+            return Err(damaged());
         }
-        let marker = *bytes.get(at + 1).ok_or_else(inexact)?;
+        let marker = *bytes.get(at + 1).ok_or_else(damaged)?;
         match marker {
             0xFF => at += 1,
             0x01 | 0xD0..=0xD8 => at += 2,
             0xD9 | 0xDA => break,
             _ => {
-                let len = be16(bytes, at + 2).ok_or_else(inexact)?;
-                let segment = bytes.get(at + 4..at + 2 + len).ok_or_else(inexact)?;
+                let len = be16(bytes, at + 2).ok_or_else(damaged)?;
+                let segment = bytes.get(at + 4..at + 2 + len).ok_or_else(damaged)?;
                 match marker {
                     0xC0..=0xC2 => {
-                        let height = be16(segment, 1).ok_or_else(inexact)?;
-                        let width = be16(segment, 3).ok_or_else(inexact)?;
+                        let height = be16(segment, 1).ok_or_else(damaged)?;
+                        let width = be16(segment, 3).ok_or_else(damaged)?;
                         size = (width, height, marker == 0xC2);
                         frame = Some((segment.first().copied(), segment.get(5).copied()));
                     }
@@ -202,19 +204,18 @@ pub fn inspect(bytes: &[u8]) -> Result<Header, Stop> {
 
 /// Decodes an original once; the caller has weighed `header` (from `inspect`) against its limits.
 /// Orientation tags and colour profiles are left unapplied (the caller refuses the pictures that
-/// need them). A JPEG is read by the libjpeg family with its default settings, into RGB. A PNG is
-/// expanded to eight bits a sample of RGB, or of RGBA when the file has an alpha channel or names
-/// transparency: palette entries become their colours, low depths are widened and sixteen bits are
-/// reduced; the alpha values are the file's own. A decoder that finds another size than the header gave
-/// stops before it takes memory for the pixels.
+/// need them). A JPEG is read by the libjpeg family with its default settings, into RGB; one whose
+/// data the library finds damaged or cut short fails, and bytes after its end marker are not read. A
+/// PNG is expanded to eight bits a sample of RGB, or of RGBA when the file has an alpha channel or
+/// names transparency: palette entries become their colours, low depths are widened and sixteen bits
+/// are reduced; the alpha values are the file's own. A decoder that finds another size than the
+/// header gave stops before it takes memory for the pixels.
 pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
     let (kind, alpha) = (header.kind, header.alpha);
     let size = (header.width, header.height);
     let other_size = || failed("decode: unexpected picture size");
     let pixels = match kind {
-        Kind::Jpeg => decode_jpeg(bytes, size)
-            .map_err(|e| failed(format!("decode: {e}")))?
-            .ok_or_else(other_size)?,
+        Kind::Jpeg => decode_jpeg(bytes, size)?.ok_or_else(other_size)?,
         Kind::Png => {
             let reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
             let mut decoder = reader
@@ -252,60 +253,65 @@ pub fn decode(bytes: &[u8], header: &Header) -> Result<Source, Stop> {
     })
 }
 
+/// Why the JPEG library stopped reading: it leaves a picture by unwinding with this.
+struct JpegStop(&'static str);
+
+/// The library cannot go on: the file is not a JPEG it reads.
+extern "C-unwind" fn jpeg_error(_decoder: &mut jpeg_common_struct) {
+    resume_unwind(Box::new(JpegStop("decode: jpeg unreadable")));
+}
+
+/// A warning (a level below zero) is the library patching over damaged or missing picture data: it
+/// would make up the rest and report success, so the first one stops the decoding. The other
+/// levels are trace output.
+extern "C-unwind" fn jpeg_message(_decoder: &mut jpeg_common_struct, level: c_int) {
+    if level < 0 {
+        resume_unwind(Box::new(JpegStop("decode: jpeg damaged")));
+    }
+}
+
+extern "C-unwind" fn jpeg_reset(_decoder: &mut jpeg_common_struct) {}
+
+/// The library's error handling, with a warning as fatal as an error. The library formats messages
+/// only on request, and nothing here asks, so the message table stays empty.
+fn jpeg_errors() -> jpeg_error_mgr {
+    jpeg_error_mgr {
+        error_exit: Some(jpeg_error),
+        emit_message: Some(jpeg_message),
+        output_message: None,
+        format_message: None,
+        reset_error_mgr: Some(jpeg_reset),
+        msg_code: 0,
+        msg_parm: Default::default(),
+        trace_level: 0,
+        num_warnings: 0,
+        jpeg_message_table: std::ptr::null(),
+        last_jpeg_message: 0,
+        addon_message_table: std::ptr::null(),
+        first_addon_message: 0,
+        last_addon_message: 0,
+    }
+}
+
 /// The RGB pixels of a JPEG of the expected size; `None` when the library reads another size from
-/// the file, before it takes any memory for the picture. The library reports an error by unwinding,
-/// which the caller catches.
-fn decode_jpeg(bytes: &[u8], expected: (u32, u32)) -> io::Result<Option<Vec<u8>>> {
-    let opened = mozjpeg::Decompress::new_mem(bytes)?;
-    let size = |v: usize| u32::try_from(v).map_err(io::Error::other);
-    if (size(opened.width())?, size(opened.height())?) != expected {
-        return Ok(None);
-    }
-    let mut started = opened.rgb()?;
-    let pixels = started.read_scanlines::<u8>()?;
-    started.finish()?;
-    Ok(Some(pixels))
-}
-
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
-/// The temporary name of a target while it is written: `.<target name>.<process id>-<number>.tmp`.
-/// The caller relies on this form to remove what a stopped run left behind.
-fn temp_name(target_name: &str, process: u32, sequence: u64) -> String {
-    format!(".{target_name}.{process}-{sequence}.tmp")
-}
-
-/// Writes under a temporary name in the target's folder, then renames, so a reader never sees a
-/// partial file. The mode is 0664 less the umask. The folder must exist.
-pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
-    let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
-        return Err(io::Error::other("target has no folder or name"));
+/// the file, before it takes any memory for the picture.
+fn decode_jpeg(bytes: &[u8], expected: (u32, u32)) -> Result<Option<Vec<u8>>, Stop> {
+    let read = || -> io::Result<Option<Vec<u8>>> {
+        let opened = mozjpeg::Decompress::with_err(jpeg_errors()).from_mem(bytes)?;
+        let size = |v: usize| u32::try_from(v).map_err(io::Error::other);
+        if (size(opened.width())?, size(opened.height())?) != expected {
+            return Ok(None);
+        }
+        let mut started = opened.rgb()?;
+        let pixels = started.read_scanlines::<u8>()?;
+        started.finish()?;
+        Ok(Some(pixels))
     };
-    let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp = dir.join(temp_name(
-        &name.to_string_lossy(),
-        std::process::id(),
-        sequence,
-    ));
-    let written = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o664)
-        .open(&temp)
-        .and_then(|mut file| file.write_all(bytes))
-        .and_then(|()| fs::rename(&temp, target));
-    if written.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    written
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_temporary_name_has_the_form_the_caller_cleans_up() {
-        assert_eq!(temp_name("a b.jpg", 4711, 3), ".a b.jpg.4711-3.tmp");
+    match catch_unwind(AssertUnwindSafe(read)) {
+        Ok(read) => read.map_err(|e| failed(format!("decode: {e}"))),
+        Err(stop) => match stop.downcast::<JpegStop>() {
+            Ok(stop) => Err(failed(stop.0)),
+            Err(other) => resume_unwind(other),
+        },
     }
 }

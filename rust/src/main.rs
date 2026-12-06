@@ -10,17 +10,23 @@
 //! Exit status: 0 when the list was processed (whatever the single results), 2 on a usage error or
 //! an unreadable job list.
 
+mod budget;
 mod convert;
 mod job;
 mod source;
+mod target;
 
-use std::io::{Read, Write};
+use std::fs::File;
+use std::io::{Read, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::CommandExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process::ExitCode;
 
 use rayon::prelude::*;
 
+use budget::Budget;
 use job::{ConvertJob, ConvertList, Converted, Report, Status, Stop, failed, refused};
 
 const USAGE: &str = "usage: rustprism convert [--threads N] [--max-source-pixels N] < jobs.json\n       rustprism --version";
@@ -28,8 +34,12 @@ const USAGE: &str = "usage: rustprism convert [--threads N] [--max-source-pixels
 /// An original with more pixels than this is refused: 64 million pixels decode to 192 MB of RGB. The caller can lower the cap, not raise it.
 const MAX_SOURCE_PIXELS: u64 = 64_000_000;
 
-/// Bytes the originals decoded at the same time may take together.
+/// Bytes the jobs running at the same time may take together, to read, decode and encode.
 const MEMORY_BUDGET: u64 = 1 << 30;
+
+/// The C library's setting that pins how it treats large blocks of memory: each is mapped on its own
+/// and given back to the system when it is freed.
+const ALLOCATOR_SETTING: (&str, &str) = ("MALLOC_TRIM_THRESHOLD_", "131072");
 
 struct Options {
     threads: usize,
@@ -61,7 +71,8 @@ fn parse_options(args: &[String]) -> Option<Command> {
             "--version" => return Some(Command::Version),
             "--threads" => options.threads = args.next()?.parse().ok().filter(|n| *n > 0)?,
             "--max-source-pixels" => {
-                let cap: u64 = args.next()?.parse().ok()?;
+                // A cap of no pixels would refuse every picture: a mistake, not a wish.
+                let cap: u64 = args.next()?.parse().ok().filter(|n| *n > 0)?;
                 options.max_source_pixels = cap.min(MAX_SOURCE_PIXELS);
             }
             _ => return None,
@@ -77,133 +88,117 @@ fn worker_threads(asked: usize, cores: usize) -> usize {
     if asked == 0 { cores } else { asked.min(cores) }
 }
 
-/// What one original may take.
-///
-/// Originals are decoded `threads` at a time, and each of those may take `share`, the budget divided
-/// by the threads, so together they stay inside the budget. An original that needs more than its
-/// share waits and is decoded after the others, alone. One with more pixels than the cap, or a file
-/// larger than the whole budget, is refused.
-#[derive(Clone, Copy, Debug)]
+/// What the originals may take: each at most the pixel cap, and the jobs running at the same time
+/// the memory budget together. A job waits until its weight fits; one heavier than the whole budget
+/// runs alone.
 struct Limits {
     max_source_pixels: u64,
-    budget: u64,
-    share: u64,
+    budget: Budget,
 }
 
-impl Limits {
-    fn new(max_source_pixels: u64, budget: u64, threads: usize) -> Self {
-        let threads = u64::try_from(threads.max(1)).unwrap_or(u64::MAX);
-        Self {
-            max_source_pixels,
-            budget,
-            share: budget / threads,
-        }
+/// The weight of a file before it is read: its length. A file larger than the whole budget is
+/// refused.
+fn weigh_file(limits: &Limits, file_bytes: u64) -> Result<u64, Stop> {
+    if file_bytes > limits.budget.total() {
+        return Err(refused("source_too_large"));
     }
+    Ok(file_bytes)
 }
 
-/// When an original is decoded.
-#[derive(PartialEq, Eq, Debug)]
-enum Turn {
-    /// Now, next to the others.
-    Now,
-    /// After the others, alone: it needs more than its share.
-    Alone,
-}
-
-/// Weighs a file of `file_bytes` against the limits, with its header once that has been read.
-fn weigh(limits: &Limits, file_bytes: u64, header: Option<&source::Header>) -> Result<Turn, Stop> {
-    let too_large = || refused("source_too_large");
-    if file_bytes > limits.budget {
-        return Err(too_large());
+/// The weight of a whole job once the header of its original has been read: the larger of what
+/// decoding takes (the file and the decoder's memory) and what encoding takes (the decoded pixels and
+/// the encoder's memory; the file has been let go by then). An original with more pixels than the cap
+/// is refused.
+fn weigh(
+    limits: &Limits,
+    file_bytes: u64,
+    header: &source::Header,
+    plan: &convert::Plan,
+) -> Result<u64, Stop> {
+    if header.pixels() > limits.max_source_pixels {
+        return Err(refused("source_too_large"));
     }
-    let mut needed = file_bytes;
-    if let Some(header) = header {
-        if header.pixels() > limits.max_source_pixels {
-            return Err(too_large());
-        }
-        needed = needed.saturating_add(header.decode_bytes());
-    }
-    Ok(if needed > limits.share {
-        Turn::Alone
-    } else {
-        Turn::Now
-    })
+    let decoding = file_bytes.saturating_add(header.decode_bytes());
+    let encoding = header
+        .pixel_bytes()
+        .saturating_add(plan.encode_bytes(header));
+    Ok(decoding.max(encoding))
 }
 
-/// A panic in a decoder or encoder must cost one result, not the run.
+/// A panic anywhere in a job must cost one result, not the run.
 fn guarded<T>(work: impl FnOnce() -> Result<T, Stop>) -> Result<T, Stop> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(failed("internal error")))
 }
 
-/// An original, decoded, with the length of its file, or put off until it can be decoded alone.
-enum Loaded {
-    Source(source::Source, u64),
-    Later,
+fn unreadable(error: std::io::Error) -> Stop {
+    failed(format!("read: {error}"))
 }
 
-/// Reads and decodes an original when the limits allow it now; `alone` says its turn alone has come.
-/// The file's length is weighed before the file is read, its header before anything is decoded.
-fn load(path: &str, limits: &Limits, alone: bool) -> Result<Loaded, Stop> {
-    if !path.starts_with('/') {
-        return Err(refused("path_not_absolute"));
+/// Opens an original and returns it with its length. Only a regular file is read, and the open does
+/// not wait: a pipe or a device at the path would never finish, or never end.
+fn open(path: &str) -> Result<(File, u64), Stop> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(unreadable)?;
+    let metadata = file.metadata().map_err(unreadable)?;
+    if !metadata.is_file() {
+        return Err(failed("read: not a regular file"));
     }
-    let unreadable = |e: std::io::Error| failed(format!("read: {e}"));
-    let file = std::fs::File::open(path).map_err(unreadable)?;
-    let length = file.metadata().map_err(unreadable)?.len();
-    if weigh(limits, length, None)? == Turn::Alone && !alone {
-        return Ok(Loaded::Later);
-    }
+    Ok((file, metadata.len()))
+}
+
+/// The first `length` bytes of a file from its start, and what their header says; a picture that is
+/// not converted is refused here.
+fn read(mut file: &File, length: u64) -> Result<(Vec<u8>, source::Header), Stop> {
     let mut bytes = Vec::new();
+    file.rewind().map_err(unreadable)?;
     file.take(length)
         .read_to_end(&mut bytes)
         .map_err(unreadable)?;
     let header = convert::inspect(&bytes)?;
-    if weigh(limits, length, Some(&header))? == Turn::Alone && !alone {
-        return Ok(Loaded::Later);
-    }
-    guarded(|| source::decode(&bytes, &header)).map(|source| Loaded::Source(source, length))
+    Ok((bytes, header))
 }
 
-/// One convert job when its original may be decoded now; `None` when it has to wait for its turn
-/// alone. The original is read, scaled and encoded by the calling thread, so a worker thread holds
-/// one decoded original at a time.
-fn convert_job(
-    job: &ConvertJob,
-    plan: &Result<convert::Plan, Stop>,
-    limits: &Limits,
-    alone: bool,
-) -> Option<Result<convert::Done, Stop>> {
-    let plan = match plan {
-        Ok(plan) => plan,
-        Err(stop) => return Some(Err(stop.clone())),
-    };
-    match load(&job.source, limits, alone) {
-        Ok(Loaded::Source(source, bytes_in)) => Some(guarded(|| {
-            convert::convert(plan, &source, bytes_in, Path::new(&job.target))
-        })),
-        Ok(Loaded::Later) if alone => Some(Err(refused("source_too_large"))),
-        Ok(Loaded::Later) => None,
-        Err(stop) => Some(Err(stop)),
+/// One convert job, from its checks to the written copy, in the calling thread. The job is weighed
+/// twice against the memory budget: the file by its length before it is read, and the whole job by
+/// the header before anything is decoded. What it was given is held until the copy is written.
+fn convert_job(job: &ConvertJob, limits: &Limits) -> Result<convert::Done, Stop> {
+    let plan = job.plan()?;
+    let (source, target) = (Path::new(&job.source), Path::new(&job.target));
+    if target::is_source(source, target) {
+        return Err(failed("target_is_source"));
     }
-}
-
-/// Converts every job, as many at a time as there are threads; the originals that need more than
-/// their share of the memory budget follow one by one.
-fn convert_jobs(jobs: &[ConvertJob], limits: &Limits) -> Vec<Converted> {
-    let plans: Vec<Result<convert::Plan, Stop>> = jobs.iter().map(ConvertJob::plan).collect();
-    let mut done: Vec<Option<Result<convert::Done, Stop>>> = jobs
-        .par_iter()
-        .zip(&plans)
-        .map(|(job, plan)| convert_job(job, plan, limits, false))
-        .collect();
-    for ((job, plan), done) in jobs.iter().zip(&plans).zip(&mut done) {
-        if done.is_none() {
-            *done = convert_job(job, plan, limits, true);
+    let (file, length) = open(&job.source)?;
+    let mut admitted = limits.budget.admit(weigh_file(limits, length)?);
+    let (mut bytes, header) = read(&file, length)?;
+    let weight = weigh(limits, length, &header, &plan)?;
+    plan.admit(&header)?;
+    if !admitted.resize(weight) {
+        // The whole job does not fit next to the others yet. The file is let go while the job waits
+        // for its turn, so that nothing is held outside the budget, and is read again after that.
+        drop(bytes);
+        drop(admitted);
+        admitted = limits.budget.admit(weight);
+        let again = read(&file, length)?;
+        if again.1 != header {
+            return Err(failed("read: file changed while it was read"));
         }
+        bytes = again.0;
     }
-    jobs.iter()
-        .zip(done)
-        .map(|(job, done)| {
+    let decoded = source::decode(&bytes, &header)?;
+    drop(bytes);
+    let done = convert::convert(&plan, &decoded, length, target);
+    drop(admitted);
+    done
+}
+
+/// Converts every job, as many at a time as there are threads and as fit in the memory budget. The
+/// results are in input order.
+fn convert_jobs(jobs: &[ConvertJob], limits: &Limits) -> Vec<Converted> {
+    jobs.par_iter()
+        .map(|job| {
             let mut result = Converted {
                 source: job.source.clone(),
                 target: job.target.clone(),
@@ -214,7 +209,7 @@ fn convert_jobs(jobs: &[ConvertJob], limits: &Limits) -> Vec<Converted> {
                 width: None,
                 height: None,
             };
-            match done.unwrap_or_else(|| Err(failed("internal error"))) {
+            match guarded(|| convert_job(job, limits)) {
                 Ok(done) => {
                     if !done.written {
                         result.status = Status::NotSmaller;
@@ -253,8 +248,10 @@ fn report<T: serde::Serialize + Send>(
         .num_threads(worker_threads(options.threads, cores))
         .build()
         .map_err(|e| format!("thread pool: {e}"))?;
-    let threads = pool.current_num_threads();
-    let limits = Limits::new(options.max_source_pixels, MEMORY_BUDGET, threads);
+    let limits = Limits {
+        max_source_pixels: options.max_source_pixels,
+        budget: Budget::new(MEMORY_BUDGET),
+    };
     let results = pool.install(|| work(&limits));
     let report = Report {
         version: env!("CARGO_PKG_VERSION"),
@@ -270,6 +267,27 @@ fn report<T: serde::Serialize + Send>(
 fn run_convert(options: &Options) -> Result<(), String> {
     let list: ConvertList = read_list()?;
     report(options, |limits| convert_jobs(&list.jobs, limits))
+}
+
+/// Starts the program a second time with the allocator setting in its environment, unless the caller
+/// has set one. Without it the C library keeps the freed memory of each worker thread for that
+/// thread, so the idle threads hold what their last jobs took and a run grows past the memory budget
+/// (measured: 1.10 GiB against 0.71 GiB for the same twelve jobs on four threads). The library reads
+/// the setting only when a program starts, hence the second start; the process stays the same one,
+/// with its id, its input and its output. When that cannot be done the run goes on without the
+/// setting.
+fn start_with_allocator_setting() {
+    let (name, value) = ALLOCATOR_SETTING;
+    if std::env::var_os(name).is_some() {
+        return;
+    }
+    if let Ok(program) = std::env::current_exe() {
+        // This returns only when the program could not be started.
+        let _ = std::process::Command::new(program)
+            .args(std::env::args_os().skip(1))
+            .env(name, value)
+            .exec();
+    }
 }
 
 fn finish(outcome: Result<(), String>) -> ExitCode {
@@ -289,7 +307,10 @@ fn main() -> ExitCode {
             println!("rustprism {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Some(Command::Convert(options)) => finish(run_convert(&options)),
+        Some(Command::Convert(options)) => {
+            start_with_allocator_setting();
+            finish(run_convert(&options))
+        }
         None => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -301,8 +322,19 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    fn limits(max_source_pixels: u64, budget: u64, threads: usize) -> Limits {
-        Limits::new(max_source_pixels, budget, threads)
+    fn limits(max_source_pixels: u64, budget: u64) -> Limits {
+        Limits {
+            max_source_pixels,
+            budget: Budget::new(budget),
+        }
+    }
+
+    fn plan(format: &str) -> convert::Plan {
+        let job = format!(r#"{{"source":"/s","target":"/t","format":"{format}"}}"#);
+        match serde_json::from_str::<ConvertJob>(&job).map(|job| job.plan()) {
+            Ok(Ok(plan)) => plan,
+            _ => unreachable!("a test job must parse"),
+        }
     }
 
     fn header(kind: source::Kind, width: u32, height: u32, progressive: bool) -> source::Header {
@@ -364,7 +396,8 @@ mod tests {
             }
         };
         assert_eq!(cap("1000"), Some(1000));
-        assert_eq!(cap("0"), Some(0));
+        assert_eq!(cap("1"), Some(1));
+        assert_eq!(cap("0"), None);
         assert_eq!(cap("64000001"), Some(64_000_000));
         assert_eq!(cap("18446744073709551615"), Some(64_000_000));
         assert_eq!(cap("-1"), None);
@@ -372,40 +405,126 @@ mod tests {
 
     #[test]
     fn more_pixels_than_the_cap_is_refused_whatever_the_budget() {
-        let limits = limits(1_000_000, u64::MAX, 1);
+        let limits = limits(1_000_000, u64::MAX);
         let at_cap = header(source::Kind::Jpeg, 1000, 1000, false);
         let over = header(source::Kind::Jpeg, 1000, 1001, false);
-        assert_eq!(weigh(&limits, 10, Some(&at_cap)), Ok(Turn::Now));
+        assert!(weigh(&limits, 10, &at_cap, &plan("webp")).is_ok());
         assert_eq!(
-            weigh(&limits, 10, Some(&over)),
+            weigh(&limits, 10, &over, &plan("webp")),
             Err(refused("source_too_large"))
         );
         let largest = header(source::Kind::Png, u32::MAX, u32::MAX, false);
         assert_eq!(
-            weigh(&limits, 10, Some(&largest)),
+            weigh(&limits, 10, &largest, &plan("avif")),
             Err(refused("source_too_large"))
         );
     }
 
     #[test]
-    fn an_original_over_its_share_of_the_budget_waits_for_its_turn_alone() {
-        // Four threads share 4,000,000 bytes: 1,000,000 each.
-        let limits = limits(64_000_000, 4_000_000, 4);
-        // 500 x 600 baseline JPEG: 900,000 bytes of pixels and a 100,000 byte file fit exactly.
-        let fits = header(source::Kind::Jpeg, 500, 600, false);
-        assert_eq!(weigh(&limits, 100_000, Some(&fits)), Ok(Turn::Now));
-        assert_eq!(weigh(&limits, 100_001, Some(&fits)), Ok(Turn::Alone));
-        // The same picture stored progressively also needs its coefficients.
-        let progressive = header(source::Kind::Jpeg, 500, 600, true);
-        assert_eq!(weigh(&limits, 100_000, Some(&progressive)), Ok(Turn::Alone));
-        // A file is weighed by its length before it is read.
-        assert_eq!(weigh(&limits, 1_000_000, None), Ok(Turn::Now));
-        assert_eq!(weigh(&limits, 1_000_001, None), Ok(Turn::Alone));
-        assert_eq!(weigh(&limits, 4_000_000, None), Ok(Turn::Alone));
+    fn a_file_is_weighed_by_its_length_and_refused_over_the_whole_budget() {
+        let limits = limits(64_000_000, 4_000_000);
+        assert_eq!(weigh_file(&limits, 0), Ok(0));
+        assert_eq!(weigh_file(&limits, 4_000_000), Ok(4_000_000));
         assert_eq!(
-            weigh(&limits, 4_000_001, None),
+            weigh_file(&limits, 4_000_001),
             Err(refused("source_too_large"))
         );
+    }
+
+    #[test]
+    fn a_job_weighs_the_larger_of_its_decoding_and_its_encoding() {
+        let limits = limits(64_000_000, 1 << 30);
+        let pixels = 1000 * 1000;
+        let weight =
+            |file, header: &source::Header, format| weigh(&limits, file, header, &plan(format));
+        // Encoding outweighs decoding: the pixels and what the encoder takes for each.
+        let baseline = header(source::Kind::Jpeg, 1000, 1000, false);
+        assert_eq!(weight(100_000, &baseline, "avif"), Ok((3 + 29) * pixels));
+        assert_eq!(weight(100_000, &baseline, "webp"), Ok((3 + 10) * pixels));
+        let alpha = source::Header {
+            alpha: true,
+            ..header(source::Kind::Png, 1000, 1000, false)
+        };
+        assert_eq!(weight(100_000, &alpha, "avif"), Ok((4 + 36) * pixels));
+        assert_eq!(weight(100_000, &alpha, "webp"), Ok((4 + 32) * pixels));
+        // Decoding outweighs encoding: a large file of a progressive JPEG, kept next to its
+        // coefficients.
+        let progressive = header(source::Kind::Jpeg, 1000, 1000, true);
+        assert_eq!(
+            weight(5_000_000, &progressive, "webp"),
+            Ok(5_000_000 + 9 * pixels)
+        );
+        assert_eq!(weight(100_000, &progressive, "webp"), Ok(13 * pixels));
+    }
+
+    /// A folder for the files of one test, removed with it.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("rustprism-unit-{}-{name}", std::process::id()));
+            assert!(std::fs::create_dir_all(&path).is_ok());
+            Self(path)
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn jobs(folder: &Folder, source: &str, count: usize) -> Vec<ConvertJob> {
+        let list: Vec<String> = (0..count)
+            .map(|i| {
+                format!(
+                    r#"{{"source":"{source}","target":"{}","format":"webp","min_saving_percent":0}}"#,
+                    folder.path(&format!("{i}.webp"))
+                )
+            })
+            .collect();
+        match serde_json::from_str::<ConvertList>(&format!(r#"{{"jobs":[{}]}}"#, list.join(","))) {
+            Ok(list) => list.jobs,
+            Err(e) => unreachable!("test jobs must parse: {e}"),
+        }
+    }
+
+    #[test]
+    fn jobs_that_do_not_fit_together_wait_and_are_all_converted_in_input_order() {
+        let folder = Folder::new("budget");
+        let source = folder.path("source.png");
+        let picture = image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8, y as u8, 90]));
+        assert!(picture.save(&source).is_ok());
+        let jobs = jobs(&folder, &source, 12);
+        // 64 x 48 pixels weigh 39,936 bytes as a WebP job: one fits in this budget, two do not, so
+        // every job but the one running lets its file go, waits and reads it again.
+        let weight = (3 + 10) * 64 * 48;
+        for budget in [weight + weight / 2, weight - 1, 1 << 30] {
+            let limits = limits(64_000_000, budget);
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build();
+            let Ok(pool) = pool else {
+                unreachable!("a thread pool");
+            };
+            let results = pool.install(|| convert_jobs(&jobs, &limits));
+            assert_eq!(results.len(), jobs.len());
+            for (result, job) in results.iter().zip(&jobs) {
+                assert_eq!(result.status, Status::Ok, "{result:?}");
+                assert_eq!(result.target, job.target);
+                assert_eq!((result.width, result.height), (Some(64), Some(48)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_panic_in_a_job_costs_that_result_only() {
+        let stopped: Result<(), Stop> = guarded(|| unreachable!("a parser that gives up"));
+        assert_eq!(stopped, Err(failed("internal error")));
+        assert_eq!(guarded(|| Ok(7)), Ok(7));
     }
 
     #[test]

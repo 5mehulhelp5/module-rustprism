@@ -7,6 +7,7 @@ use rgb::FromSlice;
 
 use crate::job::{ConvertJob, Stop, failed, refused};
 use crate::source::{self, Header, Kind, Source};
+use crate::target;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -78,6 +79,30 @@ impl ConvertJob {
 }
 
 impl Plan {
+    /// Refuses a picture whose copy the format cannot hold, by its header.
+    pub fn admit(&self, header: &Header) -> Result<(), Stop> {
+        if self.format == Format::Webp && header.width.max(header.height) > WEBP_MAX_SIDE {
+            return Err(refused("output_too_large"));
+        }
+        Ok(())
+    }
+
+    /// The most memory encoding takes, in bytes, on top of the decoded pixels. Measured as the peak
+    /// memory of whole runs, per pixel and less the decoded pixels, on pictures of 0.25 to 24 million
+    /// pixels: 20 to 27 bytes for an AVIF (26 to 34 with an alpha channel) and 6 to 8 for a WebP (27
+    /// to 30 with an alpha channel, which is stored exactly); the smaller the picture, the more per
+    /// pixel. The values here are the largest with a margin. A picture of pure noise, which no
+    /// photograph comes near, measured 37 and 22 (41 and 37 with an alpha channel).
+    pub fn encode_bytes(&self, header: &Header) -> u64 {
+        let per_pixel = match (self.format, header.alpha) {
+            (Format::Avif, false) => 29,
+            (Format::Avif, true) => 36,
+            (Format::Webp, false) => 10,
+            (Format::Webp, true) => 32,
+        };
+        header.pixels().saturating_mul(per_pixel)
+    }
+
     /// Whether a copy of `bytes_out` bytes saves enough against an original of `bytes_in`.
     pub fn saves_enough(&self, bytes_in: u64, bytes_out: u64) -> bool {
         u128::from(bytes_out) * 100
@@ -120,6 +145,8 @@ struct Tags<'a> {
     gamma: Option<u32>,
     /// A PNG's white point and primaries (x and y of white, red, green, blue), times 100,000.
     primaries: Option<[u32; 8]>,
+    /// A PNG's statement, by code points, of a colour space other than sRGB.
+    other_coding: bool,
 }
 
 /// A colour profile larger than this is not looked at: the picture is refused.
@@ -166,20 +193,26 @@ fn jpeg_tags(bytes: &[u8]) -> Tags<'_> {
     tags
 }
 
-/// The tags of a PNG: the chunks before the picture data.
+/// The code points of sRGB in a PNG: the primaries of BT.709, the sRGB tone curve, RGB, full range.
+const SRGB_CODING: [u8; 4] = [1, 13, 0, 1];
+
+/// The tags of a PNG: the chunks before the picture data, and an Exif block wherever it stands (it
+/// may follow the picture data; the chunks about colour and animation may not).
 fn png_tags(bytes: &[u8]) -> Tags<'_> {
     let mut tags = Tags::default();
-    let mut at = 8;
+    let (mut at, mut data_seen) = (8, false);
     while let (Some(len), Some(name)) = (be32(bytes, at), bytes.get(at + 4..at + 8)) {
         let len = len as usize;
-        if name == b"IDAT" {
-            break;
-        }
         let Some(body) = bytes.get(at + 8..(at + 8).saturating_add(len)) else {
             break;
         };
+        data_seen |= name == b"IDAT";
         match name {
+            b"IEND" => break,
+            b"eXIf" => tags.exif = Some(body),
+            _ if data_seen => {}
             b"acTL" => tags.animated = true,
+            b"cICP" => tags.other_coding = *body != SRGB_CODING,
             b"sRGB" => tags.srgb = true,
             b"gAMA" => tags.gamma = be32(body, 0),
             b"cHRM" => {
@@ -187,7 +220,6 @@ fn png_tags(bytes: &[u8]) -> Tags<'_> {
                 let read = (0..8).all(|i| be32(body, i * 4).map(|v| values[i] = v).is_some());
                 tags.primaries = read.then_some(values);
             }
-            b"eXIf" => tags.exif = Some(body),
             b"iCCP" => {
                 // A name, a zero byte, the packing method, then the profile packed with zlib.
                 let packed = body
@@ -210,7 +242,9 @@ fn png_tags(bytes: &[u8]) -> Tags<'_> {
     tags
 }
 
-/// The orientation an Exif block asks viewers for, when it names one.
+/// The orientation an Exif block asks viewers for, when it names one: the entry counts only as one
+/// short value (type 3), as browsers read it. The value of an entry of another type or count is
+/// laid out differently, and browsers show such a picture unturned.
 fn orientation(exif: &[u8]) -> Option<u16> {
     let little = match exif.get(..2)? {
         b"II" => true,
@@ -238,6 +272,7 @@ fn orientation(exif: &[u8]) -> Option<u16> {
     (0..entries)
         .map(|entry| directory + 2 + entry * 12)
         .find(|at| short(*at) == Some(0x0112))
+        .filter(|at| short(at + 2) == Some(3) && long(at + 4) == Some(1))
         .and_then(|at| short(at + 8))
 }
 
@@ -380,8 +415,12 @@ const SRGB_PRIMARIES: [u32; 8] = [
 
 /// Whether the picture's colours are sRGB as a browser would take them: no statement at all, an sRGB
 /// profile, or for a PNG without a profile its own statement, or else a gamma of 0.45455 (within
-/// 0.005) and the primaries of sRGB (within 0.01) where it names them.
+/// 0.005) and the primaries of sRGB (within 0.01) where it names them. A PNG that names another
+/// colour space by code points is not sRGB, whatever else it carries.
 fn colours_are_srgb(tags: &Tags) -> bool {
+    if tags.other_coding {
+        return false;
+    }
     match &tags.profile {
         Some(Some(profile)) => {
             u64::try_from(profile.len()).is_ok_and(|len| len <= MAX_PROFILE_BYTES)
@@ -494,9 +533,6 @@ pub struct Done {
 /// is small enough. Everything runs in the calling thread.
 pub fn convert(plan: &Plan, source: &Source, bytes_in: u64, target: &Path) -> Result<Done, Stop> {
     let (width, height) = (source.width, source.height);
-    if plan.format == Format::Webp && width.max(height) > WEBP_MAX_SIDE {
-        return Err(refused("output_too_large"));
-    }
     let bytes = encode(plan, &source.pixels, width, height, source.alpha)?;
     if bytes.is_empty() {
         return Err(failed("encode: no data"));
@@ -504,7 +540,7 @@ pub fn convert(plan: &Plan, source: &Source, bytes_in: u64, target: &Path) -> Re
     let bytes_out = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
     let written = plan.saves_enough(bytes_in, bytes_out);
     if written {
-        source::write_atomic(target, &bytes).map_err(|e| failed(format!("write: {e}")))?;
+        target::write_atomic(target, &bytes).map_err(|e| failed(format!("write: {e}")))?;
     }
     Ok(Done {
         written,
@@ -548,7 +584,6 @@ mod tests {
                 min_saving_percent: 10,
             })
         );
-        // The alpha channel of an AVIF follows the colour quality unless it is named.
         let named = plan(r#"{"source":"/s","target":"/t","format":"avif","quality":50}"#);
         assert_eq!(named.map(|p| p.alpha_quality), Ok(50.0));
     }
@@ -579,6 +614,13 @@ mod tests {
         assert_eq!(orientation(little), Some(3));
         let without = b"II*\0\x08\0\0\0\x01\0\x0F\x01\x02\0\x01\0\0\0\0\0\0\0";
         assert_eq!(orientation(without), None);
+        // An entry that is not one short value is no orientation: a long, two shorts, four bytes.
+        let long = b"II*\0\x08\0\0\0\x01\0\x12\x01\x04\0\x01\0\0\0\x06\0\0\0";
+        assert_eq!(orientation(long), None);
+        let two = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x02\0\0\0\x06\0\x06\0";
+        assert_eq!(orientation(two), None);
+        let bytes = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x01\0\0\0\x04\0\x06\0\0";
+        assert_eq!(orientation(bytes), None);
         assert_eq!(orientation(b"II*\0\xFF\xFF\xFF\xFF"), None);
         assert_eq!(orientation(b"MM\0*\0\0\0\x08\0\x09"), None);
         assert_eq!(orientation(b""), None);
@@ -703,6 +745,72 @@ mod tests {
         )));
         assert!(!is_srgb(&profile(b"CMYK", &[(b"kTRC", srgb)])));
         assert!(!is_srgb(b""));
+    }
+
+    fn chunk(name: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len())
+            .unwrap_or(0)
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(name);
+        out.extend_from_slice(body);
+        // The checksum, which the tags are read without.
+        out.extend_from_slice(&[0; 4]);
+        out
+    }
+
+    #[test]
+    fn of_the_chunks_behind_the_picture_data_of_a_png_only_exif_counts() {
+        let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0";
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend(chunk(b"IHDR", &[0; 13]));
+        png.extend(chunk(b"IDAT", &[0; 40]));
+        png.extend(chunk(b"IDAT", &[0; 7]));
+        png.extend(chunk(b"acTL", &[0; 8]));
+        png.extend(chunk(b"cICP", &[9, 16, 0, 1]));
+        png.extend(chunk(b"gAMA", &[0, 1, 0, 0]));
+        png.extend(chunk(b"eXIf", exif));
+        png.extend(chunk(b"IEND", &[]));
+        // Nothing behind the end chunk is a chunk of the picture.
+        png.extend(chunk(b"acTL", &[0; 8]));
+        let tags = png_tags(&png);
+        assert_eq!(tags.exif.and_then(orientation), Some(6));
+        assert!(!tags.animated && !tags.other_coding && tags.gamma.is_none());
+
+        let mut early = png[..33].to_vec();
+        early.extend(chunk(b"cICP", &[9, 16, 0, 1]));
+        early.extend(chunk(b"acTL", &[0; 8]));
+        early.extend_from_slice(&png[33..]);
+        let tags = png_tags(&early);
+        assert!(tags.animated && tags.other_coding);
+        // A picture data chunk that claims more bytes than the file has ends the reading.
+        let mut cut = png[..33].to_vec();
+        cut.extend_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        cut.extend_from_slice(b"IDAT");
+        assert!(png_tags(&cut).exif.is_none());
+    }
+
+    #[test]
+    fn a_copy_wider_than_webp_allows_is_refused_by_the_header() {
+        let header = |width, height| Header {
+            kind: Kind::Png,
+            width,
+            height,
+            alpha: false,
+            progressive: false,
+            deep: false,
+        };
+        let plan = |format| Plan {
+            format,
+            quality: 80.0,
+            alpha_quality: 100.0,
+            min_saving_percent: 10,
+        };
+        let too_large = Err(refused("output_too_large"));
+        assert_eq!(plan(Format::Webp).admit(&header(16_383, 16_383)), Ok(()));
+        assert_eq!(plan(Format::Webp).admit(&header(16_384, 1)), too_large);
+        assert_eq!(plan(Format::Webp).admit(&header(1, 16_384)), too_large);
+        assert_eq!(plan(Format::Avif).admit(&header(16_384, 16_384)), Ok(()));
     }
 
     #[test]

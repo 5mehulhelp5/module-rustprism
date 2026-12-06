@@ -220,6 +220,32 @@ fn png_with(png: &[u8], chunks: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
+/// A PNG with extra chunks placed behind its picture data, before the end chunk.
+fn png_ending_with(png: &[u8], chunks: &[Vec<u8>]) -> Vec<u8> {
+    let end = png.len() - 12;
+    let mut out = png[..end].to_vec();
+    chunks.iter().for_each(|chunk| out.extend_from_slice(chunk));
+    out.extend_from_slice(&png[end..]);
+    out
+}
+
+/// A progressive JPEG of the photo, 320 by 240. The other JPEGs here are baseline.
+fn progressive_jpeg() -> Vec<u8> {
+    let picture = photo(320, 240);
+    let mut encoder = mozjpeg::Compress::new(mozjpeg::ColorSpace::JCS_RGB);
+    encoder.set_size(320, 240);
+    encoder.set_quality(90.0);
+    encoder.set_progressive_mode();
+    let mut started = encoder.start_compress(Vec::new()).expect("start");
+    started.write_scanlines(picture.as_raw()).expect("rows");
+    let bytes = started.finish().expect("finish");
+    assert!(
+        bytes.windows(2).any(|pair| pair == [0xFF, 0xC2]),
+        "a progressive frame header"
+    );
+    bytes
+}
+
 /// A JPEG with an extra segment placed right after its start marker.
 fn jpeg_with(jpeg: &[u8], marker: u8, body: &[u8]) -> Vec<u8> {
     let mut out = jpeg[..2].to_vec();
@@ -373,6 +399,53 @@ fn prints_its_version() {
         stdout.trim(),
         format!("rustprism {}", env!("CARGO_PKG_VERSION"))
     );
+}
+
+/// The environment a running process was started with, as `NAME=value` entries.
+fn environment_of(process: u32) -> Vec<String> {
+    let raw = fs::read(format!("/proc/{process}/environ")).unwrap_or_default();
+    raw.split(|byte| *byte == 0)
+        .map(|entry| String::from_utf8_lossy(entry).into_owned())
+        .collect()
+}
+
+#[test]
+fn a_run_gives_itself_the_allocator_setting_unless_the_caller_set_one() {
+    for (preset, wanted) in [
+        (None, "MALLOC_TRIM_THRESHOLD_=131072"),
+        (Some("262144"), "MALLOC_TRIM_THRESHOLD_=262144"),
+    ] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_rustprism"));
+        command.args(["convert", "--threads", "1"]);
+        command.env_remove("MALLOC_TRIM_THRESHOLD_");
+        if let Some(value) = preset {
+            command.env("MALLOC_TRIM_THRESHOLD_", value);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+        // The run waits for its job list, in the same process it was started as.
+        let started = std::time::Instant::now();
+        let has_setting = |process| environment_of(process).iter().any(|entry| entry == wanted);
+        while !has_setting(child.id()) && started.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(has_setting(child.id()), "{:?}", environment_of(child.id()));
+        let arguments = fs::read(format!("/proc/{}/cmdline", child.id())).expect("cmdline");
+        assert!(arguments.ends_with(b"\0convert\0--threads\x001\0"));
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(br#"{"jobs":[]}"#)
+            .expect("write stdin");
+        let output = child.wait_with_output().expect("wait");
+        assert_eq!(output.status.code(), Some(0));
+        let report: Value = serde_json::from_slice(&output.stdout).expect("report is JSON");
+        assert_eq!(report["results"], json!([]));
+    }
 }
 
 #[test]
@@ -715,13 +788,92 @@ fn sources_that_are_not_decoded_here_are_not_converted() {
     odd.extend(png_chunk(b"IDAT", &[0; 8]));
     assert_stopped("odd.png", &odd, "failed", "png header unreadable");
 
-    let jpeg = jpeg_bytes(&photo(32, 24));
-    assert_stopped(
-        "cut-off.jpg",
-        &jpeg[..jpeg.len() - 2],
-        "refused",
-        "jpeg_not_exact",
+    // A JPEG the decoder is not known to read faithfully: twelve bits a sample.
+    let mut deep = jpeg_bytes(&photo(32, 24));
+    let frame = (2..deep.len())
+        .find(|at| deep[*at..].starts_with(&[0xFF, 0xC0]))
+        .expect("a frame header");
+    deep[frame + 4] = 12;
+    assert_stopped("deep.jpg", &deep, "refused", "jpeg_not_exact");
+}
+
+/// A pipe at a path, for a source that is no file.
+fn pipe(path: &str) {
+    let made = Command::new("mkfifo").arg(path).status().expect("mkfifo");
+    assert!(made.success());
+}
+
+#[test]
+fn a_source_that_is_no_regular_file_fails_without_waiting() {
+    let dir = Dir::new();
+    let [jpeg, _] = photos(&dir, 48, 32);
+    let fifo = dir.path("pipe.jpg");
+    pipe(&fifo);
+    fs::create_dir(dir.path("folder.jpg")).expect("folder");
+    // Nothing ever writes to the pipe: a read that waited for it would never return.
+    let got = results(&[
+        job(&fifo, &dir.path("1.webp"), "webp"),
+        job(&dir.path("folder.jpg"), &dir.path("2.webp"), "webp"),
+        job("/dev/zero", &dir.path("3.webp"), "webp"),
+        job(&jpeg, &dir.path("4.webp"), "webp"),
+    ]);
+    for result in &got[..3] {
+        assert_eq!(result["status"], "failed", "{result}");
+        assert_eq!(result["reason"], "read: not a regular file", "{result}");
+    }
+    assert_eq!(got[3]["status"], "ok", "{}", got[3]);
+    assert_eq!(
+        dir.names(),
+        ["4.webp", "folder.jpg", "photo.jpg", "photo.png", "pipe.jpg"]
     );
+}
+
+#[test]
+fn a_target_that_is_the_original_is_not_written() {
+    let dir = Dir::new();
+    let [jpeg, png] = photos(&dir, 96, 64);
+    let (jpeg_before, png_before) = (
+        fs::read(&jpeg).expect("read"),
+        fs::read(&png).expect("read"),
+    );
+    fs::create_dir(dir.path("sub")).expect("folder");
+    std::os::unix::fs::symlink(&dir.0, dir.path("same-folder")).expect("link");
+    std::os::unix::fs::symlink(&jpeg, dir.path("link.jpg")).expect("link");
+    fs::hard_link(&png, dir.path("second-name.png")).expect("hard link");
+    let targets = [
+        (jpeg.clone(), jpeg.clone()),
+        (jpeg.clone(), dir.path("sub/../photo.jpg")),
+        (jpeg.clone(), dir.path("same-folder/photo.jpg")),
+        (jpeg.clone(), dir.path("./photo.jpg")),
+        // The source is a link: neither the link nor the file it leads to is replaced.
+        (dir.path("link.jpg"), dir.path("link.jpg")),
+        (dir.path("link.jpg"), jpeg.clone()),
+        // The same file under a second name.
+        (png.clone(), dir.path("second-name.png")),
+    ];
+    let before = dir.names();
+    for (source, target) in &targets {
+        for format in ["avif", "webp"] {
+            // A copy of any size would be kept, were it written.
+            let asked = with(job(source, target, format), "min_saving_percent", json!(0));
+            let got = results(&[asked]);
+            assert_eq!(got[0]["status"], "failed", "{target}: {}", got[0]);
+            assert_eq!(got[0]["reason"], "target_is_source", "{target}: {}", got[0]);
+        }
+    }
+    assert_eq!(dir.names(), before);
+    assert_eq!(fs::read(&jpeg).expect("read"), jpeg_before);
+    assert_eq!(fs::read(&png).expect("read"), png_before);
+    let link = fs::symlink_metadata(dir.path("link.jpg")).expect("metadata");
+    assert!(link.file_type().is_symlink());
+
+    // A link at the target that leads to the original is replaced, not followed: the original stays.
+    let linked = dir.path("linked.webp");
+    std::os::unix::fs::symlink(&jpeg, &linked).expect("link");
+    let got = results(&[job(&jpeg, &linked, "webp")]);
+    assert_eq!(got[0]["status"], "ok", "{}", got[0]);
+    assert_eq!(fs::read(&jpeg).expect("read"), jpeg_before);
+    assert_eq!(decode(&linked).width, 96);
 }
 
 /// A PNG written by hand, of any kind the format knows: `rows` are the packed scanlines without their
@@ -1052,6 +1204,82 @@ fn a_picture_that_viewers_turn_is_refused() {
         "upright.png",
         &png_with(&png, &[png_chunk(b"eXIf", &exif(1))]),
     );
+
+    // A PNG may carry its Exif block behind the picture data.
+    for orientation in [3, 6, 8] {
+        assert_stopped(
+            "turned-late.png",
+            &png_ending_with(&png, &[png_chunk(b"eXIf", &exif(orientation))]),
+            "refused",
+            "orientation",
+        );
+    }
+    assert_converted(
+        "upright-late.png",
+        &png_ending_with(&png, &[png_chunk(b"eXIf", &exif(1))]),
+    );
+
+    // An orientation entry that is not one short value is none to a browser: four bytes, or two
+    // shorts stored elsewhere, whose first bytes would read as "turned".
+    let odd = |kind: u8, count: u8| {
+        let mut tiff = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0".to_vec();
+        tiff.extend_from_slice(&[kind, 0, 0, 0, count, 0, 6, 0, 0, 0, 0, 0, 0]);
+        tiff
+    };
+    for (kind, count) in [(1, 4), (3, 2), (4, 1)] {
+        let mut body = b"Exif\0\0".to_vec();
+        body.extend_from_slice(&odd(kind, count));
+        assert_converted("odd-entry.jpg", &jpeg_with(&jpeg, 0xE1, &body));
+        assert_converted(
+            "odd-entry.png",
+            &png_ending_with(&png, &[png_chunk(b"eXIf", &odd(kind, count))]),
+        );
+    }
+    let mut body = b"Exif\0\0".to_vec();
+    body.extend_from_slice(&odd(3, 1));
+    assert_stopped(
+        "short-entry.jpg",
+        &jpeg_with(&jpeg, 0xE1, &body),
+        "refused",
+        "orientation",
+    );
+}
+
+#[test]
+fn a_png_that_names_another_colour_space_by_code_points_is_refused() {
+    let png = png_bytes(DynamicImage::ImageRgb8(photo(48, 32)));
+    let coded = |points: [u8; 4]| png_chunk(b"cICP", &points);
+    // Display P3, BT.2020 with the PQ curve, BT.709 with its own curve, sRGB in narrow range.
+    for points in [[12, 13, 0, 1], [9, 16, 0, 1], [1, 1, 0, 1], [1, 13, 0, 0]] {
+        assert_stopped(
+            "coded.png",
+            &png_with(&png, &[coded(points)]),
+            "refused",
+            "colour_profile",
+        );
+        // What else the file says about its colours does not change that.
+        assert_stopped(
+            "coded-and-marked.png",
+            &png_with(&png, &[coded(points), png_chunk(b"sRGB", &[0])]),
+            "refused",
+            "colour_profile",
+        );
+    }
+    assert_stopped(
+        "coded-short.png",
+        &png_with(&png, &[png_chunk(b"cICP", &[1, 13])]),
+        "refused",
+        "colour_profile",
+    );
+    assert_converted("coded-srgb.png", &png_with(&png, &[coded([1, 13, 0, 1])]));
+    // The code points of sRGB do not excuse a profile that is not sRGB.
+    let wide = png_with_profile(&png, &profile(WIDE_COLORANTS, &srgb_curve()));
+    assert_stopped(
+        "coded-srgb-wide-profile.png",
+        &png_with(&wide, &[coded([1, 13, 0, 1])]),
+        "refused",
+        "colour_profile",
+    );
 }
 
 #[test]
@@ -1065,14 +1293,117 @@ fn a_missing_or_damaged_source_fails_and_leaves_nothing() {
 
     let png = png_bytes(DynamicImage::ImageRgb8(photo(64, 48)));
     assert_stopped("cut-off.png", &png[..png.len() / 2], "failed", "decode:");
-    let jpeg = jpeg_bytes(&photo(64, 48));
-    let mut damaged = jpeg[..jpeg.len() / 3].to_vec();
-    damaged.extend_from_slice(&[0xFF, 0xD9]);
+}
+
+/// Where the picture data of a JPEG begins: behind the header of its first scan.
+fn jpeg_scan_start(jpeg: &[u8]) -> usize {
+    let mut at = 2;
+    loop {
+        let len = usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+        at += 2 + len;
+        if jpeg[at - 2 - len + 1] == 0xDA {
+            return at;
+        }
+    }
+}
+
+#[test]
+fn a_jpeg_with_damaged_or_missing_picture_data_fails() {
+    let jpeg = jpeg_bytes(&photo(640, 480));
+    let data = jpeg_scan_start(&jpeg);
+    assert!(jpeg.ends_with(&[0xFF, 0xD9]) && jpeg.len() > data + 4000);
+    let damaged = "decode: jpeg damaged";
+
+    // Cut off, with and without an end marker put behind what is left.
+    for keep in [jpeg.len() / 2, jpeg.len() / 3, data + 100, jpeg.len() - 200] {
+        let mut ended = jpeg[..keep].to_vec();
+        assert_stopped("cut-off.jpg", &ended, "failed", damaged);
+        ended.extend_from_slice(&[0xFF, 0xD9]);
+        assert_stopped("cut-off-ended.jpg", &ended, "failed", damaged);
+    }
+    // Only the end marker is missing.
+    assert_stopped("no-end.jpg", &jpeg[..jpeg.len() - 2], "failed", damaged);
+
+    // Two hundred bytes in the middle of the picture data written over, the length unchanged.
+    let middle = data + (jpeg.len() - data) / 2;
+    let noise: Vec<u8> = (0..200u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let fills: [&dyn Fn(usize) -> u8; 4] =
+        [&|_| 0, &|_| 0xAA, &|i| noise[i], &|i| !jpeg[middle + i]];
+    for (number, fill) in fills.iter().enumerate() {
+        let mut overwritten = jpeg.clone();
+        (0..200).for_each(|i| overwritten[middle + i] = fill(i));
+        assert_stopped(
+            &format!("overwritten-{number}.jpg"),
+            &overwritten,
+            "failed",
+            damaged,
+        );
+    }
+
+    // A file that is a JPEG by its headers only, and one cut off inside them.
+    let mut headers = jpeg[..data].to_vec();
+    headers.extend_from_slice(&[0xFF, 0xD9]);
+    assert_stopped("headers.jpg", &headers, "failed", "decode:");
+    let cut = &jpeg[..data - 20];
+    assert_stopped("cut-headers.jpg", cut, "failed", "jpeg header unreadable");
+
+    // The same in a progressive JPEG, which the test's own encoder does not write.
+    let progressive = progressive_jpeg();
+    let data = jpeg_scan_start(&progressive);
+    assert_converted("progressive.jpg", &progressive);
+    assert_stopped(
+        "progressive-cut.jpg",
+        &progressive[..data + (progressive.len() - data) / 2],
+        "failed",
+        damaged,
+    );
+    let mut ended = progressive[..data + (progressive.len() - data) / 2].to_vec();
+    ended.extend_from_slice(&[0xFF, 0xD9]);
+    assert_stopped("progressive-ended.jpg", &ended, "failed", damaged);
+}
+
+#[test]
+fn bytes_after_the_end_of_a_jpeg_are_not_damage() {
+    let picture = photo(96, 64);
+    let jpeg = jpeg_bytes(&picture);
     let dir = Dir::new();
-    let source = dir.path("damaged.jpg");
-    fs::write(&source, damaged).expect("write");
-    let got = results(&[job(&source, &dir.path("out.avif"), "avif")]);
-    assert_ne!(got[0]["status"], "ok", "{}", got[0]);
+    let plain = dir.path("plain.jpg");
+    fs::write(&plain, &jpeg).expect("write");
+    for (name, trailing) in [
+        ("zeros.jpg", vec![0u8; 700]),
+        ("text.jpg", b"\n<!-- exported -->\n".to_vec()),
+        ("second-end.jpg", vec![0xFF, 0xD9, 0xFF, 0xD9]),
+        ("one-byte.jpg", vec![0xFF]),
+    ] {
+        let mut bytes = jpeg.clone();
+        bytes.extend_from_slice(&trailing);
+        let source = dir.path(name);
+        fs::write(&source, bytes).expect("write");
+        for format in ["avif", "webp"] {
+            let (with_trailing, without) = (dir.path("a"), dir.path("b"));
+            let got = results(&[
+                with(
+                    job(&source, &with_trailing, format),
+                    "min_saving_percent",
+                    json!(0),
+                ),
+                with(
+                    job(&plain, &without, format),
+                    "min_saving_percent",
+                    json!(0),
+                ),
+            ]);
+            assert_eq!(got[0]["status"], "ok", "{name}: {}", got[0]);
+            // The picture is the one of the file without the bytes behind it.
+            assert_eq!(
+                fs::read(&with_trailing).expect("read"),
+                fs::read(&without).expect("read"),
+                "{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -1309,4 +1640,28 @@ fn the_pixel_cap_is_an_option_and_a_copy_wider_than_webp_allows_is_refused() {
     assert_eq!(got[0]["reason"], "output_too_large", "{}", got[0]);
     assert_ne!(got[1]["status"], "refused", "{}", got[1]);
     assert!(!Path::new(&dir.path("wide.webp")).exists());
+
+    // The side is taken from the header, before anything is decoded: these files claim a width
+    // their picture data does not have, and are refused for it, not found damaged.
+    let mut png = png_bytes(DynamicImage::ImageRgb8(photo(16, 16)));
+    claim_png_size(&mut png, 16_384, 16);
+    let mut jpeg = jpeg_bytes(&photo(16, 16));
+    claim_jpeg_size(&mut jpeg, 16, 16_384);
+    for (name, bytes) in [("claimed.png", png), ("claimed.jpg", jpeg)] {
+        let source = dir.path(name);
+        fs::write(&source, bytes).expect("write");
+        let got = results(&[job(&source, &dir.path("claimed.webp"), "webp")]);
+        assert_eq!(got[0]["status"], "refused", "{}", got[0]);
+        assert_eq!(got[0]["reason"], "output_too_large", "{}", got[0]);
+    }
+    assert_eq!(
+        run_with(
+            &["convert", "--max-source-pixels", "0"],
+            "umask 0002",
+            r#"{"jobs":[]}"#
+        )
+        .0,
+        2,
+        "a cap of no pixels is a usage error"
+    );
 }
