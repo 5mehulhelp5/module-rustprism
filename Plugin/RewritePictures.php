@@ -13,11 +13,12 @@ use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Readiness;
 
 /**
- * Offers copies in storefront pages, after a page is rendered and before the page cache keeps it.
+ * Offers copies in storefront pages and tells their pictures how to load, after a page is rendered and
+ * before the page cache keeps it.
  *
- * It acts only on a whole HTML document of the storefront, only while the setting is on for the store,
- * and only while media files are plain local files. Whatever goes wrong, the page goes out as it was
- * rendered, and the reason is logged once per request.
+ * It acts only on a whole HTML document of the storefront and only while one of the page settings is
+ * on for the store; copies are offered only while media files are plain local files. Whatever goes
+ * wrong, the page goes out as it was rendered, and the reason is logged once per request.
  */
 class RewritePictures implements ResetAfterRequestInterface
 {
@@ -60,39 +61,52 @@ class RewritePictures implements ResetAfterRequestInterface
     public function afterRenderResult(Layout $subject, $result, ResponseInterface $httpResponse)
     {
         try {
-            if (!$httpResponse instanceof Response || !$this->settings->outputEnabled()) {
-                return $result;
-            }
-            $type = $httpResponse->getHeader('Content-Type');
-            if ($type && stripos((string) $type->getFieldValue(), 'html') === false) {
-                return $result;
-            }
-            $body = (string) $httpResponse->getContent();
-            if (!$this->rewritable($body)) {
-                return $result;
-            }
-            $rewritten = $this->rewriter->rewrite($body);
-            if ($rewritten !== $body) {
-                $httpResponse->setContent($rewritten);
+            $offer = $this->settings->outputEnabled();
+            $hint = $this->settings->lazyEnabled() || $this->settings->priorityEnabled();
+            $body = $offer || $hint ? $this->page($httpResponse) : null;
+            $offer = $offer && $this->readiness->storageProblem() === null;
+            if ($body !== null && ($offer || $hint)) {
+                $rewritten = $this->rewriter->rewrite($body, $offer);
+                if ($rewritten !== $body) {
+                    $httpResponse->setContent($rewritten);
+                }
             }
         } catch (\Throwable $e) {
-            if (!$this->logged) {
-                $this->logged = true;
-                $this->logger->warning('Rustprism: a page went out without its copies: ' . $e->getMessage());
-            }
+            $this->failed($e);
         }
         return $result;
     }
 
     /**
-     * Whether a body is a whole HTML document with images, in a shop whose media files are local.
+     * Logs the first failure of a request.
      *
-     * @param string $body
-     * @return bool
+     * @param \Throwable $failure
+     * @return void
      */
-    private function rewritable(string $body): bool
+    private function failed(\Throwable $failure): void
     {
-        return stripos($body, '<html') !== false && stripos($body, '<img') !== false
-            && $this->readiness->storageProblem() === null;
+        if (!$this->logged) {
+            $this->logged = true;
+            $this->logger->warning('Rustprism: a page went out as it was rendered: ' . $failure->getMessage());
+        }
+    }
+
+    /**
+     * The body of a response that is a whole HTML document with images; null for anything else.
+     *
+     * @param ResponseInterface $response
+     * @return string|null
+     */
+    private function page(ResponseInterface $response): ?string
+    {
+        if (!$response instanceof Response) {
+            return null;
+        }
+        $type = $response->getHeader('Content-Type');
+        if ($type && stripos((string) $type->getFieldValue(), 'html') === false) {
+            return null;
+        }
+        $body = (string) $response->getContent();
+        return stripos($body, '<html') !== false && stripos($body, '<img') !== false ? $body : null;
     }
 }

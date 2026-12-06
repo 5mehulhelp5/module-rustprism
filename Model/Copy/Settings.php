@@ -7,16 +7,18 @@ use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\ScopeInterface;
 
 /**
- * The three settings of the module, and the values that are fixed.
+ * The settings of the module, and the values that are fixed.
  *
- * Making copies is one shop-wide switch with its formats. Naming copies in pages is a second switch,
- * read for the store of the request.
+ * Making copies is one shop-wide switch with its formats. Naming copies in pages, lazy loading and
+ * priority for the main picture are switches of their own, read for the store of the request.
  */
 class Settings
 {
     public const XML_PATH_ENABLED = 'rustprism/compression/enabled';
     public const XML_PATH_FORMATS = 'rustprism/compression/formats';
     public const XML_PATH_OUTPUT_ENABLED = 'rustprism/output/enabled';
+    public const XML_PATH_LAZY = 'rustprism/output/lazy';
+    public const XML_PATH_PRIORITY = 'rustprism/output/priority';
 
     /** Every format the program writes, in the order a page offers them: the smaller one first. */
     public const FORMATS = ['avif', 'webp'];
@@ -73,5 +75,25 @@ class Settings
     public function outputEnabled(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PATH_OUTPUT_ENABLED, ScopeInterface::SCOPE_STORE);
+    }
+
+    /**
+     * Whether pictures further down a page of the request's store load only when they come near.
+     *
+     * @return bool
+     */
+    public function lazyEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_LAZY, ScopeInterface::SCOPE_STORE);
+    }
+
+    /**
+     * Whether the main picture of a page of the request's store is loaded with priority.
+     *
+     * @return bool
+     */
+    public function priorityEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_PRIORITY, ScopeInterface::SCOPE_STORE);
     }
 }

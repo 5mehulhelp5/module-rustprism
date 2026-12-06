@@ -48,14 +48,20 @@ class RewritePicturesTest extends TestCase
     private ?string $storageProblem = null;
 
     /**
+     * @var bool|null whether the rewriter was last told that copies may be offered
+     */
+    private ?bool $copies = null;
+
+    /**
      * @param array<string, mixed> $settings
      * @return RewritePictures
      */
     private function plugin(array $settings = []): RewritePictures
     {
         $rewriter = $this->createStub(ImgRewriter::class);
-        $rewriter->method('rewrite')->willReturnCallback(function (string $html): string {
+        $rewriter->method('rewrite')->willReturnCallback(function (string $html, bool $copies = true): string {
             $this->asked[] = $html;
+            $this->copies = $copies;
             if ($this->failure !== null) {
                 throw $this->failure;
             }
@@ -185,6 +191,29 @@ class RewritePicturesTest extends TestCase
         $this->assertSame([], $this->asked);
     }
 
+    public function testALoadingSettingAloneRewritesThePageWithoutCopies(): void
+    {
+        foreach ([Settings::XML_PATH_LAZY, Settings::XML_PATH_PRIORITY] as $path) {
+            $this->asked = [];
+            $this->plugin([Settings::XML_PATH_OUTPUT_ENABLED => '0', $path => '1'])
+                ->afterRenderResult($this->createStub(Layout::class), null, $this->response());
+
+            $this->assertCount(1, $this->asked);
+            $this->assertFalse($this->copies);
+        }
+    }
+
+    public function testALoadingSettingStillWorksWhileMediaIsNotOnTheLocalDisk(): void
+    {
+        $this->storageProblem = 'media files are kept in the database';
+
+        $this->plugin([Settings::XML_PATH_LAZY => '1'])
+            ->afterRenderResult($this->createStub(Layout::class), null, $this->response());
+
+        $this->assertCount(1, $this->asked);
+        $this->assertFalse($this->copies);
+    }
+
     public function testAnyFailureLeavesThePageAsItWasAndIsLoggedOncePerRequest(): void
     {
         $plugin = $this->plugin();
@@ -198,7 +227,7 @@ class RewritePicturesTest extends TestCase
             $this->assertSame($layout, $returned);
             $this->assertSame(self::PAGE, $response->getContent());
         }
-        $this->assertSame(['warning: Rustprism: a page went out without its copies: no disk'], $this->logged);
+        $this->assertSame(['warning: Rustprism: a page went out as it was rendered: no disk'], $this->logged);
     }
 
     public function testTheNextRequestOfALongRunningProcessLogsItsOwnFailure(): void

@@ -25,7 +25,7 @@ class ConfigFilesTest extends TestCase
         return $xml;
     }
 
-    public function testThereAreExactlyThreeSettingsAndEverythingIsOffByDefault(): void
+    public function testThereAreExactlyFiveSettingsAndEverythingIsOffByDefault(): void
     {
         $defaults = $this->xml('etc/config.xml')->default->rustprism;
         $paths = [];
@@ -39,6 +39,8 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_ENABLED => '0',
             Settings::XML_PATH_FORMATS => 'webp',
             Settings::XML_PATH_OUTPUT_ENABLED => '0',
+            Settings::XML_PATH_LAZY => '0',
+            Settings::XML_PATH_PRIORITY => '0',
         ], $paths);
     }
 
@@ -54,6 +56,8 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_ENABLED => ['1', '0', '0'],
             Settings::XML_PATH_FORMATS => ['1', '0', '0'],
             Settings::XML_PATH_OUTPUT_ENABLED => ['1', '1', '1'],
+            Settings::XML_PATH_LAZY => ['1', '1', '1'],
+            Settings::XML_PATH_PRIORITY => ['1', '1', '1'],
         ], $fields, 'making copies is set shop-wide, page output per website or store');
         $this->assertStringContainsString(
             '<source_model>' . Formats::class . '</source_model>',

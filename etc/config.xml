@@ -9,6 +9,8 @@
             </compression>
             <output>
                 <enabled>0</enabled>
+                <lazy>0</lazy>
+                <priority>0</priority>
             </output>
         </rustprism>
     </default>

@@ -26,6 +26,14 @@ use Storeframe\Rustprism\Model\Copy\Settings;
  *
  * Whether a copy is good is read from the files (Model/Copy/Locator): one look per copy and one per
  * original, remembered for the request.
+ *
+ * Two more settings change the `<img>` itself, with or without copies. The pictures of the page are
+ * counted in page order from the first `<main>` start tag (from the start of a page that has none).
+ * Lazy loading: the first EAGER pictures lose a `loading="lazy"`, every later one that says nothing
+ * about loading gets it. Priority: on a page that names no `fetchpriority` and no image preload, the
+ * first of those EAGER pictures that is at least LARGE pixels wide gets `fetchpriority="high"`. A
+ * picture that a script sets, that opts out or that is written in a doubtful way is counted and left
+ * as it is.
  */
 class ImgRewriter
 {
@@ -46,6 +54,12 @@ class ImgRewriter
      */
     public const CONTAINER_ATTRIBUTES = ['data-gallery-role', self::OPT_OUT];
 
+    /** So many pictures at the start of the main content load at once. */
+    public const EAGER = 2;
+
+    /** A picture at least this many pixels wide can be the main picture of a page. */
+    public const LARGE = 200;
+
     private const SPACE = " \t\n\r\f";
 
     /**
@@ -61,47 +75,166 @@ class ImgRewriter
     }
 
     /**
-     * The page with the copies of its pictures offered.
+     * The page with the copies of its pictures offered and its pictures told how to load.
      *
      * @param string $html a whole HTML document
+     * @param bool $copies whether copies may be offered at all
      * @return string
      */
-    public function rewrite(string $html): string
+    public function rewrite(string $html, bool $copies = true): string
     {
-        $formats = $this->settings->formats();
-        if ($formats === []) {
+        $formats = $copies ? $this->settings->formats() : [];
+        $lazy = $this->settings->lazyEnabled();
+        $priority = $this->settings->priorityEnabled();
+        if ($formats === [] && !$lazy && !$priority) {
             return $html;
         }
-        $tags = $this->scanner->scan($html, ['img', 'link'], self::CONTAINER_ATTRIBUTES);
+        $tags = $this->scanner->scan($html, ['img', 'link', 'main'], self::CONTAINER_ATTRIBUTES);
         $preloaded = $this->preloaded($tags);
-        $candidates = [];
-        foreach ($tags as $tag) {
-            if ($tag['name'] !== 'img') {
-                continue;
-            }
-            $picture = $this->picture($tag, $preloaded);
-            if ($picture !== null) {
-                $candidates[] = $picture + ['start' => $tag['start'], 'end' => $tag['end']];
-            }
-        }
+        $hints = $this->hints($tags, $lazy, $priority && $preloaded === []);
+        return $this->changed($html, $tags, $formats, $preloaded, $hints);
+    }
+
+    /**
+     * The page with its `<img>` tags wrapped and changed.
+     *
+     * @param string $html
+     * @param list<array<string,mixed>> $tags
+     * @param list<string> $formats
+     * @param array<string,true> $preloaded
+     * @param array<int,array<string,string|null>> $hints
+     * @return string
+     */
+    private function changed(string $html, array $tags, array $formats, array $preloaded, array $hints): string
+    {
         $pieces = [];
         $from = 0;
-        foreach ($candidates as $picture) {
-            $sources = $this->sources($picture, $formats);
-            if ($sources === '') {
+        foreach ($tags as $index => $tag) {
+            $sources = $formats === [] ? '' : $this->sources($this->picture($tag, $preloaded), $formats);
+            if ($sources === '' && !isset($hints[$index])) {
                 continue;
             }
-            $pieces[] = substr($html, $from, $picture['start'] - $from);
-            $pieces[] = '<picture ' . self::MARKER . '>' . $sources;
-            $pieces[] = substr($html, $picture['start'], $picture['end'] - $picture['start']);
-            $pieces[] = '</picture>';
-            $from = $picture['end'];
+            $img = $this->hinted(substr($html, $tag['start'], $tag['end'] - $tag['start']), $hints[$index] ?? []);
+            $pieces[] = substr($html, $from, $tag['start'] - $from);
+            $pieces[] = $sources === '' ? $img : '<picture ' . self::MARKER . '>' . $sources . $img . '</picture>';
+            $from = $tag['end'];
         }
-        if ($pieces === []) {
-            return $html;
+        return $pieces === [] ? $html : implode('', $pieces) . substr($html, $from);
+    }
+
+    /**
+     * What to change on the `<img>` tags of a page, by their index in the tags.
+     *
+     * A value of null takes the attribute away; any other value adds it.
+     *
+     * @param list<array<string,mixed>> $tags
+     * @param bool $lazy whether lazy loading is set
+     * @param bool $priority whether the main picture may get priority
+     * @return array<int, array<string, string|null>>
+     */
+    private function hints(array $tags, bool $lazy, bool $priority): array
+    {
+        $names = array_column($tags, 'name');
+        $counting = !in_array('main', $names, true);
+        $named = fn (array $tag): bool => isset($tag['attributes']['fetchpriority']);
+        $priority = $priority && array_filter($tags, $named) === [];
+        $position = 0;
+        $hints = [];
+        foreach ($tags as $index => $tag) {
+            $counting = $counting || $tag['name'] === 'main';
+            if ($tag['name'] !== 'img' || !$counting) {
+                continue;
+            }
+            $position++;
+            $first = $position <= self::EAGER;
+            $hint = $this->scripted($tag) ? [] : $this->hint($tag['attributes'], $first, $lazy, $priority);
+            if ($hint !== []) {
+                $hints[$index] = $hint;
+                $priority = $priority && !isset($hint['fetchpriority']);
+            }
         }
-        $pieces[] = substr($html, $from);
-        return implode('', $pieces);
+        return $hints;
+    }
+
+    /**
+     * What to change on one `<img>`.
+     *
+     * @param array<string,string> $attributes
+     * @param bool $first whether it is one of the pictures that load at once
+     * @param bool $lazy whether lazy loading is set
+     * @param bool $priority whether the main picture is still to be found
+     * @return array<string, string|null>
+     */
+    private function hint(array $attributes, bool $first, bool $lazy, bool $priority): array
+    {
+        if (!$first) {
+            $silent = !isset($attributes['loading']) && !isset($attributes['fetchpriority']);
+            return $lazy && $silent ? ['loading' => 'lazy'] : [];
+        }
+        $waits = strtolower(trim($attributes['loading'] ?? '', self::SPACE)) === 'lazy';
+        if ($priority && $this->large($attributes)) {
+            return ['fetchpriority' => 'high'] + ($waits ? ['loading' => null] : []);
+        }
+        return $lazy && $waits ? ['loading' => null] : [];
+    }
+
+    /**
+     * Whether a picture is wide enough to be the main picture of a page.
+     *
+     * Its `width` attribute says so when it is a plain number; otherwise the file does, when it is a
+     * media picture on the local disk. A picture nothing is known about is not taken for large.
+     *
+     * @param array<string,string> $attributes
+     * @return bool
+     */
+    private function large(array $attributes): bool
+    {
+        $width = trim($attributes['width'] ?? '', self::SPACE);
+        if ($width !== '' && ctype_digit($width)) {
+            return (int) $width >= self::LARGE;
+        }
+        $located = $this->locator->fromUrl($attributes['src']);
+        $source = $located === null ? null : $this->locator->source($located['path']);
+        if ($source === null) {
+            return false;
+        }
+        try {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction -- reads the header of a local media file
+            $size = getimagesize($source['file']);
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return is_array($size) && $size[0] >= self::LARGE;
+    }
+
+    /**
+     * An `<img>` tag with attributes taken away and added.
+     *
+     * New attributes go right behind the tag name; the rest of the tag stays byte for byte.
+     *
+     * @param string $img the tag as written, not doubtful
+     * @param array<string,string|null> $hint
+     * @return string
+     */
+    private function hinted(string $img, array $hint): string
+    {
+        $added = '';
+        foreach ($hint as $name => $value) {
+            if ($value !== null) {
+                $added .= ' ' . $name . '="' . $value . '"';
+                continue;
+            }
+            $at = 4;
+            $attribute = '~\G[\s/]*([^\s/>=]+)(?:\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>]*))?~';
+            while (preg_match($attribute, $img, $found, PREG_OFFSET_CAPTURE, $at)) {
+                $at = $found[0][1] + strlen($found[0][0]);
+                if (strtolower($found[1][0]) === $name) {
+                    $img = rtrim(substr($img, 0, $found[1][1]), self::SPACE) . substr($img, $at);
+                    break;
+                }
+            }
+        }
+        return substr($img, 0, 4) . $added . substr($img, 4);
     }
 
     /**
@@ -147,7 +280,7 @@ class ImgRewriter
      */
     private function picture(array $tag, array $preloaded): ?array
     {
-        if ($this->leftAlone($tag)) {
+        if ($tag['name'] !== 'img' || $this->leftAlone($tag)) {
             return null;
         }
         $attributes = $tag['attributes'];
@@ -181,7 +314,18 @@ class ImgRewriter
      */
     private function leftAlone(array $tag): bool
     {
-        if ($tag['inPicture'] || $tag['inContainer'] || $tag['doubtful']) {
+        return $tag['inPicture'] || $this->scripted($tag);
+    }
+
+    /**
+     * Whether an `<img>` is one a script sets, one that opts out or one written in a doubtful way.
+     *
+     * @param array<string,mixed> $tag
+     * @return bool
+     */
+    private function scripted(array $tag): bool
+    {
+        if ($tag['inContainer'] || $tag['doubtful']) {
             return true;
         }
         $attributes = $tag['attributes'];
@@ -220,12 +364,15 @@ class ImgRewriter
     /**
      * The `<source>` elements for a picture: one per format that has a copy of everything it shows.
      *
-     * @param array<string,mixed> $picture
+     * @param array<string,mixed>|null $picture what picture() answered
      * @param list<string> $formats
      * @return string
      */
-    private function sources(array $picture, array $formats): string
+    private function sources(?array $picture, array $formats): string
     {
+        if ($picture === null) {
+            return '';
+        }
         $done = fn (array $located, string $format): bool => $this->locator->offered($located['path'], $format);
         $sources = '';
         foreach ($formats as $format) {

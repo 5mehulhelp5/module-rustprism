@@ -10,7 +10,7 @@ supports (the module's own code runs on PHP 8.1 to 8.5), and a Linux host on x86
 glibc 2.34 or newer. Media files must be plain files on the local disk.
 
 The module adds no database table, no observer and no preference. It has one plugin (on the page
-result of the storefront), one cron job in a group of its own, two commands and three settings.
+result of the storefront), one cron job in a group of its own, two commands and five settings.
 
 ## How it works
 
@@ -151,6 +151,8 @@ Stores > Configuration > Advanced > System > Rustprism.
 | Make smaller copies of pictures | `rustprism/compression/enabled` | shop | No |
 | Formats of the copies | `rustprism/compression/formats` | shop | `webp` (WebP, AVIF, or both: `avif,webp`) |
 | Offer the copies in storefront pages | `rustprism/output/enabled` | website, store | No |
+| Load pictures further down the page later | `rustprism/output/lazy` | website, store | No |
+| Load the main picture first | `rustprism/output/priority` | website, store | No |
 
 Fixed values: WebP quality 80, AVIF quality 65, a copy at least 10 % smaller than its original, half
 the processor cores, four minutes per run. The qualities were measured (`rust/README.md`): a WebP at
@@ -159,6 +161,29 @@ ten times the processor time of a WebP.
 
 Pages offer the formats that are set, when their copies exist. A format that is switched off stays
 on disk and is not offered.
+
+### How pictures load
+
+The last two settings change the `<img>` tags themselves. They need no copies and work with media on
+any storage. Pictures are counted in page order from the first `<main>` start tag, or from the start
+of a page that has none; pictures before it (a logo in the header) are not touched.
+
+- **Load pictures further down the page later.** The first two pictures lose a `loading="lazy"`
+  (Magento's own templates put it on every product picture, also the first). Every later picture
+  that has no `loading` and no `fetchpriority` attribute gets `loading="lazy"`.
+- **Load the main picture first.** On a page that names no `fetchpriority` and preloads no picture,
+  the first of those two pictures that is at least 200 pixels wide gets `fetchpriority="high"`, and
+  loses a `loading="lazy"`. The width is the `width` attribute when it is a plain number, otherwise
+  the width of the file when it is a media picture on the local disk; a picture of unknown width is
+  not taken.
+
+Pictures that a script sets (the attributes and containers listed under "How it works"), that carry
+`data-rustprism-skip` or that are written in a doubtful way are counted and left as they are. Pages
+in the page cache change when they are rendered again: clean the page cache after switching.
+
+Limits: position is all the module knows. Two pictures of which the theme shows one on phones and
+one on desktops both load at once when they come first. A picture that a script measures before it
+is shown (some sliders) can need `data-rustprism-skip` on it or on its container.
 
 ## Commands
 
@@ -288,8 +313,7 @@ still fewer bytes than without the copies (189 KB against 276 KB).
 
 ## Not covered
 
-- No narrower widths: the module adds no `srcset`, `sizes`, `width`, `height`, `loading` or
-  `fetchpriority` of its own.
+- No narrower widths: the module adds no `srcset`, `sizes`, `width` or `height` of its own.
 - Pictures that scripts put into the page: the pictures the product gallery loads, cart and wishlist
   pictures, content loaded later.
 - Pictures named in style sheets and inline styles (backgrounds).

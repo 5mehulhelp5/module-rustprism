@@ -34,6 +34,26 @@
                         storefront afterwards.
                     </comment>
                 </field>
+                <field id="output_lazy" translate="label comment" type="select" sortOrder="40"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Load pictures further down the page later</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/lazy</config_path>
+                    <comment>
+                        The first two pictures of the main content load at once; every later picture that says
+                        nothing about loading loads when the visitor comes near it. Works without copies.
+                    </comment>
+                </field>
+                <field id="output_priority" translate="label comment" type="select" sortOrder="50"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Load the main picture first</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/priority</config_path>
+                    <comment>
+                        The first large picture of the main content is loaded with high priority, unless the
+                        page already names a priority or preloads a picture. Works without copies.
+                    </comment>
+                </field>
             </group>
         </section>
     </system>

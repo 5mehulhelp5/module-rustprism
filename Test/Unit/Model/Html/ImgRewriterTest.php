@@ -373,4 +373,125 @@ class ImgRewriterTest extends TestCase
         $this->assertSame(2000, substr_count($out, '<picture data-rustprism><source type="image/webp" srcset="https://shop.test/media/rustprism/'));
         $this->assertLessThan(2.0, microtime(true) - $start);
     }
+
+    /**
+     * A rewriter with copies off and the two loading settings as given.
+     *
+     * @param bool $lazy
+     * @param bool $priority
+     * @return ImgRewriter
+     */
+    private function hinting(bool $lazy, bool $priority): ImgRewriter
+    {
+        return $this->rewriter([Settings::XML_PATH_LAZY => $lazy, Settings::XML_PATH_PRIORITY => $priority]);
+    }
+
+    /**
+     * The header of a PNG file of a width, which is all a look at its size reads.
+     *
+     * @param int $width
+     * @return string
+     */
+    private function png(int $width): string
+    {
+        return "\x89PNG\r\n\x1a\n" . pack('N', 13) . 'IHDR' . pack('NN', $width, 10) . "\x08\x02\x00\x00\x00" . pack('N', 0);
+    }
+
+    public function testWithTheLoadingSettingsOffAPageWithoutCopiesIsNotChanged(): void
+    {
+        $page = $this->page('<main><img src="/media/wysiwyg/a.jpg" loading="lazy"><img src="/b.png"><img src="/c.png"></main>');
+
+        $this->assertSame($page, $this->rewriter()->rewrite($page));
+        $this->assertSame($page, $this->hinting(false, false)->rewrite($page, false));
+    }
+
+    public function testLaterPicturesLoadLazilyAndTheFirstTwoAtOnce(): void
+    {
+        $page = $this->page('<img src="/logo.png"><main><img class="a" src="/1.jpg" loading="lazy" alt="x">'
+            . '<IMG src="/2.jpg" LOADING=lazy /><img src="/3.jpg"><img src="/4.jpg" alt="loading=lazy"></main>');
+
+        $out = $this->hinting(true, false)->rewrite($page, false);
+
+        $this->assertSame($this->page('<img src="/logo.png"><main><img class="a" src="/1.jpg" alt="x">'
+            . '<IMG src="/2.jpg" /><img loading="lazy" src="/3.jpg"><img loading="lazy" src="/4.jpg" alt="loading=lazy"></main>'), $out);
+        $this->assertSame($out, $this->hinting(true, false)->rewrite($out, false));
+    }
+
+    public function testAPageWithoutAMainElementIsCountedFromItsStart(): void
+    {
+        $page = $this->page('<img src="/1.jpg"><img src="/2.jpg"><img src="/3.jpg">');
+
+        $this->assertSame(
+            $this->page('<img src="/1.jpg"><img src="/2.jpg"><img loading="lazy" src="/3.jpg">'),
+            $this->hinting(true, false)->rewrite($page)
+        );
+    }
+
+    public function testALaterPictureThatSaysHowItLoadsOrHasPriorityIsLeftAlone(): void
+    {
+        $page = $this->page('<main><img src="/1.jpg"><img src="/2.jpg"><img src="/3.jpg" loading="eager">'
+            . '<img src="/4.jpg" fetchpriority="high"><img src="/5.jpg" loading="lazy"></main>');
+
+        $this->assertSame($page, $this->hinting(true, false)->rewrite($page));
+    }
+
+    public function testPicturesAScriptSetsAreCountedAndNotChanged(): void
+    {
+        $page = $this->page('<main><img data-src="/1.jpg" loading="lazy"><div data-gallery-role="gallery"><img src="/2.jpg" loading="lazy"></div>'
+            . '<img src="/3.jpg"><img src="/4.jpg" data-rustprism-skip><picture><img src="/5.jpg"></picture></main>');
+
+        $this->assertSame(
+            str_replace(['<img src="/3.jpg">', '<img src="/5.jpg">'], ['<img loading="lazy" src="/3.jpg">', '<img loading="lazy" src="/5.jpg">'], $page),
+            $this->hinting(true, true)->rewrite($page)
+        );
+    }
+
+    public function testTheFirstLargePictureOfTheFirstTwoGetsPriority(): void
+    {
+        $page = $this->page('<main><img src="/icon.png" width="40"><img src="/hero.jpg" width="800" loading="lazy"><img src="/3.jpg" width="800"></main>');
+
+        $this->assertSame(
+            $this->page('<main><img src="/icon.png" width="40"><img fetchpriority="high" src="/hero.jpg" width="800"><img src="/3.jpg" width="800"></main>'),
+            $this->hinting(false, true)->rewrite($page)
+        );
+    }
+
+    public function testWithoutAWidthAttributeTheFileSaysWhetherAPictureIsLarge(): void
+    {
+        $this->sandbox->media('wysiwyg/small.png', $this->png(120));
+        $this->sandbox->media('wysiwyg/wide.png', $this->png(1200));
+        $page = $this->page('<main><img src="/media/wysiwyg/small.png"><img src="/media/wysiwyg/wide.png"></main>');
+
+        $this->assertSame(
+            str_replace('<img src="/media/wysiwyg/wide.png">', '<img fetchpriority="high" src="/media/wysiwyg/wide.png">', $page),
+            $this->hinting(false, true)->rewrite($page)
+        );
+        $unknown = $this->page('<main><img src="https://other.test/a.jpg"><img src="/media/wysiwyg/gone.png"></main>');
+        $this->assertSame($unknown, $this->hinting(false, true)->rewrite($unknown));
+    }
+
+    public function testAPageThatNamesAPriorityOrPreloadsAPictureGetsNoPriority(): void
+    {
+        $named = $this->page('<main><img src="/1.jpg" width="800"><img src="/2.jpg" width="800"><img src="/9.jpg" fetchpriority="low"></main>');
+        $preload = str_replace('<title>', '<link rel="preload" as="image" href="/1.jpg"><title>', $this->page('<main><img src="/1.jpg" width="800"></main>'));
+
+        $this->assertSame($named, $this->hinting(false, true)->rewrite($named));
+        $this->assertSame($preload, $this->hinting(false, true)->rewrite($preload));
+    }
+
+    public function testCopiesAndLoadingHintsWorkTogether(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $page = $this->page('<main><img src="/media/wysiwyg/a.jpg" width="900" loading="lazy"><img src="/2.jpg"><img src="/media/wysiwyg/a.jpg"></main>');
+
+        $out = $this->hinting(true, true)->rewrite($page);
+
+        $this->assertSame($this->page('<main><picture data-rustprism>' . self::WEBP_A . '<img fetchpriority="high" src="/media/wysiwyg/a.jpg" width="900"></picture>'
+            . '<img src="/2.jpg"><picture data-rustprism>' . self::WEBP_A . '<img loading="lazy" src="/media/wysiwyg/a.jpg"></picture></main>'), $out);
+        $this->assertSame($out, $this->hinting(true, true)->rewrite($out));
+        $this->assertSame(
+            $this->page('<main><img fetchpriority="high" src="/media/wysiwyg/a.jpg" width="900"><img src="/2.jpg"><img loading="lazy" src="/media/wysiwyg/a.jpg"></main>'),
+            $this->hinting(true, true)->rewrite($page, false)
+        );
+    }
 }
