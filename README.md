@@ -171,7 +171,7 @@ of a page that has none; pictures before it (a logo in the header) are not touch
 - **Load pictures further down the page later.** The first two pictures lose a `loading="lazy"`
   (Magento's own templates put it on every product picture, also the first). Every later picture
   that has no `loading` and no `fetchpriority` attribute gets `loading="lazy"`.
-- **Load the main picture first.** On a page that names no `fetchpriority` and preloads no picture,
+- **Load the main picture first.** On a page where no picture has `fetchpriority` and none is preloaded,
   the first of those two pictures that is at least 200 pixels wide gets `fetchpriority="high"`, and
   loses a `loading="lazy"`. The width is the `width` attribute when it is a plain number, otherwise
   the width of the file when it is a media picture on the local disk; a picture of unknown width is

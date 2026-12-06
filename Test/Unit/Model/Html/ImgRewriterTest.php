@@ -477,6 +477,9 @@ class ImgRewriterTest extends TestCase
 
         $this->assertSame($named, $this->hinting(false, true)->rewrite($named));
         $this->assertSame($preload, $this->hinting(false, true)->rewrite($preload));
+
+        $font = str_replace('<title>', '<link rel="preload" as="font" href="/f.woff2" fetchpriority="high"><title>', $this->page('<main><img src="/1.jpg" width="800"></main>'));
+        $this->assertStringContainsString('<img fetchpriority="high" src="/1.jpg"', $this->hinting(false, true)->rewrite($font));
     }
 
     public function testCopiesAndLoadingHintsWorkTogether(): void

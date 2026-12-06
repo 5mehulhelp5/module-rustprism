@@ -51,7 +51,7 @@
                     <config_path>rustprism/output/priority</config_path>
                     <comment>
                         The first large picture of the main content is loaded with high priority, unless the
-                        page already names a priority or preloads a picture. Works without copies.
+                        page already gives a picture priority or preloads one. Works without copies.
                     </comment>
                 </field>
             </group>

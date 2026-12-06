@@ -30,7 +30,7 @@ use Storeframe\Rustprism\Model\Copy\Settings;
  * Two more settings change the `<img>` itself, with or without copies. The pictures of the page are
  * counted in page order from the first `<main>` start tag (from the start of a page that has none).
  * Lazy loading: the first EAGER pictures lose a `loading="lazy"`, every later one that says nothing
- * about loading gets it. Priority: on a page that names no `fetchpriority` and no image preload, the
+ * about loading gets it. Priority: on a page with no `fetchpriority` on a picture and no image preload, the
  * first of those EAGER pictures that is at least LARGE pixels wide gets `fetchpriority="high"`. A
  * picture that a script sets, that opts out or that is written in a doubtful way is counted and left
  * as it is.
@@ -136,7 +136,7 @@ class ImgRewriter
     {
         $names = array_column($tags, 'name');
         $counting = !in_array('main', $names, true);
-        $named = fn (array $tag): bool => isset($tag['attributes']['fetchpriority']);
+        $named = fn (array $tag): bool => $tag['name'] === 'img' && isset($tag['attributes']['fetchpriority']);
         $priority = $priority && array_filter($tags, $named) === [];
         $position = 0;
         $hints = [];
