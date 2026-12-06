@@ -24,7 +24,8 @@ front cache and about 450,000 pictures (15.5 GB).
 | Faster catalog resize in Rust (PHP decides, Rust draws) | 960 resized files from 40 originals: PHP 33.3 s on one core, a Rust prototype 6.9 s on one core and 1.4 s on eight | Parked: works as a prototype, not part of this module yet |
 | AVIF for every resized size at resize time | 43.7 s for the same 960 files on eight cores | No: too slow to do in the request path, hence the background job |
 | Rewrite pictures that scripts control (gallery, sliders bound to script) | A script that swaps `src` would fight the `<source>` elements | No: such pictures are left alone, and a small script removes the sources when `src` changes |
-| `srcset` width ladder, lazy loading, priority for the first picture | Not built | Later, each needs its own proof |
+| Lazy loading and priority for the main picture, by position in the page | Magento's own templates mark every product picture `loading="lazy"`, also the first, and content pictures not at all | **Yes** since 0.3.0, two settings, off by default |
+| Narrower widths for phones (`srcset` ladder 320 to 1024 px, made on demand) | Investigated, not built: see "Widths for phones" below | No, for now |
 
 ## What was tested, and the result
 
@@ -66,6 +67,25 @@ README.
 and adds `srcset`; both worked together. The module survived several later deploys of unrelated
 code without attention.
 
+**Lazy loading and priority (0.3.0).** On the real shop, with both settings on, the first slider
+picture of the home page got `fetchpriority="high"` and loaded in Chromium, Firefox and WebKit; no
+picture was missing that was not missing before; cart and checkout worked as a guest. Lighthouse on
+the home page, three runs before and after: score 39–47 and 41–51, so no measurable change, as an
+earlier test of an eager, prioritised first picture had already shown. With both settings off the
+pages were the same as before the release. Lazy loading could not show an effect there: the shop's
+other extension already puts `loading` on every later picture, and pictures that say how they load
+are left alone. Its rules are proven by unit tests only.
+
+**Widths for phones (investigated, not built).** Of 2,000 random pictures of the real shop, 25 %
+were wider than 400 px and 18 % wider than 768 px. On the pages, though, a full-width picture on a
+3x phone needs about 1,170 px, above a 1,024 px step, so a ladder rarely applies there. Estimated
+picture bytes with a ladder against full-size copies (bytes scaled with width to the power 1.7, not
+measured): home page −3 % on a 3x phone and −28 % on a 2x phone, product page 0 % and −17 %. It
+would need a resize mode in the program, request and index files, and new cleanup rules. Judged not
+worth that for a gain in bytes that does not move the score. Seen on the way: the other extension's
+resized pictures on the home page were about a third of the width a 3x phone needs, and on the
+product page the full-size copies (251 KB) were lighter than what was served with widths (490 KB).
+
 ## What did not work, or not at first
 
 | Finding | What happened | State |
@@ -79,6 +99,7 @@ code without attention.
 | A job whose target is its source | Would have overwritten the original (the module never sends such a job) | Refused |
 | A pipe or other special file as a source | Blocked the whole run | Refused without blocking |
 | A lone picture stopped by the run's time limit | Was marked "not worth it" and not tried again until its original changed | Handed over again, no marker |
+| Priority rule and font preloads | The first rule gave no priority on a page that named `fetchpriority` anywhere; a theme that preloads fonts with it switched the rule off | Only a picture's own `fetchpriority` or an image preload counts |
 | WebKit in the test | Fetched each lazy copy twice | Open: not seen in other engines, real Safari not checked |
 | A theme rule that targets a picture as a direct child | Loses its match when the picture is wrapped | Open: opt out with `data-rustprism-skip` |
 | A folder protected only by a web server rule | Its copies under `media/rustprism/` are not protected by that rule | Documented: mirror the rule |
@@ -89,6 +110,8 @@ pictures of the real shop: every picture got the same outcome.
 ## Not tested
 
 - Real Safari, on a desktop or a phone.
+- Lazy loading on a shop with no other extension that sets `loading` (unit tests only).
+- A product listing page for the width estimate.
 - A Hyvä storefront, and Magento's application-server mode.
 - The ARM build on a real shop (it is built and its tests pass).
 - AVIF over a whole real shop (only WebP ran there).
