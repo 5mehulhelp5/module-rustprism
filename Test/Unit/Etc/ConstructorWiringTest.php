@@ -102,6 +102,11 @@ class ConstructorWiringTest extends TestCase
         return $classes;
     }
 
+    /**
+     * One pass over every argument of every constructor, with a reason for each one that is let through.
+     *
+     * @SuppressWarnings(PHPMD.CyclomaticComplexity)
+     */
     public function testEveryConstructorArgumentCanBeBuilt(): void
     {
         $application = $this->application();

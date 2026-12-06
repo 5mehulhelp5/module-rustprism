@@ -19,7 +19,10 @@ use Storeframe\Rustprism\Model\Cores;
  *
  * Nothing is left on disk when the program could not be used at all, or when it ended badly on a list
  * of several pictures: the caller then hands the pictures over one at a time, and a picture the
- * program cannot get through alone gets its marker.
+ * program cannot get through alone gets its marker. A single picture that was stopped only because
+ * the caller's time ran out, before the time one copy may take, gets no marker either: a marker says
+ * something about the picture, and that stop says nothing about it. The caller hands it over again
+ * with the program's own limit.
  */
 class Converter
 {
@@ -49,9 +52,10 @@ class Converter
      * Makes the copies of a list in one run of the program.
      *
      * `status` is `ok`; `stopped`, with a `reason`, when the program could not be started or refused
-     * the whole list (nothing was tried, and trying more now makes no sense); or `retry` when the
-     * program ended badly on a list of several pictures (nothing was decided). `reasons` counts why
-     * pictures got a marker.
+     * the whole list (nothing was tried, and trying more now makes no sense); or `retry` when nothing
+     * was decided and no marker is left: the program ended badly on a list of several pictures, or
+     * was stopped on a single picture at a limit of the caller that is shorter than the time one copy
+     * may take. `reasons` counts why pictures got a marker.
      *
      * @param array $jobs each with `path` and `format`
      * @param float|null $limit seconds the program may take; null for its own limit
@@ -62,6 +66,41 @@ class Converter
     {
         $counts = ['status' => 'ok', 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => []];
+        [$list, $asked] = $this->jobList($jobs, $counts);
+        if ($list === []) {
+            return $counts;
+        }
+        $answer = $this->binary->convert($list, $this->threads(), $limit, true);
+        $counts['seconds'] = (float) $answer['seconds'];
+        $refusal = $this->refusal($answer);
+        if ($refusal !== null) {
+            $counts['status'] = 'stopped';
+            $counts['reason'] = $refusal;
+            return $counts;
+        }
+        $results = $answer['exit'] === 0 ? $this->results((string) $answer['stdout'], $list) : null;
+        if ($results === null && $this->undecided($answer, count($asked), $limit)) {
+            $counts['status'] = 'retry';
+            return $counts;
+        }
+        foreach ($asked as $n => $job) {
+            $result = $results[$n] ?? ['status' => 'failed',
+                'reason' => $answer['exit'] === 0 ? 'answer_unreadable' : 'program_stopped'];
+            $this->record($counts, $job, $result);
+        }
+        return $counts;
+    }
+
+    /**
+     * The program's job list for the pictures that are there and whose copy folder could be made.
+     *
+     * @param array $jobs each with `path` and `format`
+     * @param array<string,mixed> $counts counted up for the pictures that are left out
+     * @return array{0:list<array<string,mixed>>, 1:list<array<string,mixed>>} the program's jobs, and
+     *     the jobs they were made from with the `mtime` of their original
+     */
+    private function jobList(array $jobs, array &$counts): array
+    {
         $list = [];
         $asked = [];
         foreach ($jobs as $job) {
@@ -86,28 +125,42 @@ class Converter
             ];
             $asked[] = $job;
         }
-        if ($list === []) {
-            return $counts;
+        return [$list, $asked];
+    }
+
+    /**
+     * Why no more lists make sense after this answer; null when the program was started and took the list.
+     *
+     * @param array<string,mixed> $answer what the binary answered
+     * @return string|null
+     */
+    private function refusal(array $answer): ?string
+    {
+        if ($answer['started'] && $answer['exit'] !== 2) {
+            return null;
         }
-        $answer = $this->binary->convert($list, $this->threads(), $limit, true);
-        $counts['seconds'] = (float) $answer['seconds'];
-        if (!$answer['started'] || $answer['exit'] === 2) {
-            $why = trim((string) $answer['stderr']);
-            $counts['status'] = 'stopped';
-            $counts['reason'] = $answer['started'] ? 'the program refused the job list: ' . $why : $why;
-            return $counts;
+        $why = trim((string) $answer['stderr']);
+        return $answer['started'] ? 'the program refused the job list: ' . $why : $why;
+    }
+
+    /**
+     * Whether a list whose answer cannot be used decides nothing about its pictures.
+     *
+     * A bad ending on several pictures does not say which one caused it. A single picture stopped at
+     * a limit shorter than the time one copy may take was stopped by the caller's clock, not by what
+     * the picture is; stopped after that time, it is a picture the program cannot get through.
+     *
+     * @param array<string,mixed> $answer what the binary answered
+     * @param int $pictures how many the list held
+     * @param float|null $limit the caller's limit
+     * @return bool
+     */
+    private function undecided(array $answer, int $pictures, ?float $limit): bool
+    {
+        if ($pictures > 1) {
+            return true;
         }
-        $results = $answer['exit'] === 0 ? $this->results((string) $answer['stdout'], $list) : null;
-        if ($results === null && count($asked) > 1) {
-            $counts['status'] = 'retry';
-            return $counts;
-        }
-        foreach ($asked as $n => $job) {
-            $result = $results[$n] ?? ['status' => 'failed',
-                'reason' => $answer['exit'] === 0 ? 'answer_unreadable' : 'program_stopped'];
-            $this->record($counts, $job, $result);
-        }
-        return $counts;
+        return $answer['timed_out'] && $limit !== null && $limit < $this->binary->convertLimit(1);
     }
 
     /**
@@ -137,7 +190,7 @@ class Converter
      * Leaves on disk what the program answered for one picture, and counts it.
      *
      * @param array<string,mixed> $counts
-     * @param array{path:string, format:string, mtime:int} $job
+     * @param array{path:string,format:string,mtime:int} $job
      * @param array<string,mixed> $result
      * @return void
      */

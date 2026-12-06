@@ -5,6 +5,7 @@ namespace Storeframe\Rustprism\Plugin;
 
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\HTTP\PhpEnvironment\Response;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Framework\View\Result\Layout;
 use Psr\Log\LoggerInterface;
 use Storeframe\Rustprism\Model\Copy\Settings;
@@ -18,7 +19,7 @@ use Storeframe\Rustprism\Model\Readiness;
  * and only while media files are plain local files. Whatever goes wrong, the page goes out as it was
  * rendered, and the reason is logged once per request.
  */
-class RewritePictures
+class RewritePictures implements ResetAfterRequestInterface
 {
     /**
      * @var bool whether this request has logged a failure
@@ -37,6 +38,14 @@ class RewritePictures
         private readonly ImgRewriter $rewriter,
         private readonly LoggerInterface $logger
     ) {
+    }
+
+    /**
+     * @inheritdoc
+     */
+    public function _resetState(): void
+    {
+        $this->logged = false;
     }
 
     /**
@@ -59,8 +68,7 @@ class RewritePictures
                 return $result;
             }
             $body = (string) $httpResponse->getContent();
-            if (stripos($body, '<html') === false || stripos($body, '<img') === false
-                || $this->readiness->storageProblem() !== null) {
+            if (!$this->rewritable($body)) {
                 return $result;
             }
             $rewritten = $this->rewriter->rewrite($body);
@@ -74,5 +82,17 @@ class RewritePictures
             }
         }
         return $result;
+    }
+
+    /**
+     * Whether a body is a whole HTML document with images, in a shop whose media files are local.
+     *
+     * @param string $body
+     * @return bool
+     */
+    private function rewritable(string $body): bool
+    {
+        return stripos($body, '<html') !== false && stripos($body, '<img') !== false
+            && $this->readiness->storageProblem() === null;
     }
 }

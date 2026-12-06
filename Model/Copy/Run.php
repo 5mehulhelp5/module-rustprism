@@ -20,9 +20,10 @@ use Storeframe\Rustprism\Model\VarFile;
  * The budget is checked before every list, and the program may take what is left of the budget and
  * half a minute for a list. When the program ends badly on a list, its pictures are handed over one
  * at a time, at least one of them whatever the budget and with the program's own limit for one copy
- * (three minutes), so that a picture the program cannot get through costs the others nothing. A run
- * therefore ends half a minute after its budget as a rule, and three and a half minutes after it at
- * the very latest.
+ * (three minutes), so that a picture the program cannot get through costs the others nothing. The
+ * same goes for a list of one picture that was stopped because the budget ended: only a picture that
+ * had the program's own limit gets a marker for running out of time. A run therefore ends half a
+ * minute after its budget as a rule, and three and a half minutes after it at the very latest.
  */
 class Run
 {
@@ -178,45 +179,17 @@ class Run
     private function work(float $budget, array $formats, ?string $path, ?callable $progress): array
     {
         $start = $this->clock->now();
-        $left = fn (): ?float => $budget > 0 ? $start + $budget - $this->clock->now() : null;
+        $deadline = $budget > 0 ? $start + $budget : null;
         $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
         $whole = $path === null;
         $cursor = $whole ? $this->cursor() : null;
-        $size = max(1, min(self::LIST_MOST, self::LIST_PER_THREAD * $this->converter->threads()));
         $list = [];
-        $last = $cursor;
-        $idle = 0;
-        foreach ($this->walker->pictures($path, $cursor) as $picture => $stat) {
-            $totals['seen']++;
-            $wanted = 0;
-            foreach ($formats as $format) {
-                if ($this->locator->copyState($picture, $format, $stat['mtime']) === null) {
-                    $list[] = ['path' => $picture, 'format' => $format];
-                    $wanted++;
-                }
-            }
-            if ($wanted === 0) {
-                $last = $list === [] ? $picture : $last;
-                $idle++;
-                if ($idle % self::LOOK_EVERY === 0 && ($left() ?? 1.0) <= 0) {
-                    $totals['left'] = true;
-                    break;
-                }
-                continue;
-            }
-            if (count($list) >= $size) {
-                if (!$this->flush($list, $left, $totals, $progress)) {
-                    break;
-                }
-                $last = $picture;
-                $this->keep($whole, $last);
-            }
+        $last = $this->convertWalk($path, $cursor, $formats, $deadline, $list, $totals, $progress);
+        if ($this->through($totals) && $list !== []) {
+            $this->flush($list, $deadline, $totals, $progress);
         }
-        if ($totals['status'] === 'ok' && !$totals['left'] && $list !== []) {
-            $this->flush($list, $left, $totals, $progress);
-        }
-        if ($whole && $totals['status'] === 'ok' && !$totals['left']) {
+        if ($whole && $this->through($totals)) {
             $this->varFile->delete(self::CURSOR_FILE);
             $totals['removed'] = $this->walker->clean();
         } elseif ($whole) {
@@ -229,19 +202,123 @@ class Run
     }
 
     /**
+     * Walks the pictures and converts every full list; answers the picture the walk has come to.
+     *
+     * The walk ends early when the budget is used up or the program cannot be used; `$totals` then
+     * says so. What is in `$list` afterwards has not been handed over.
+     *
+     * @param string|null $path
+     * @param string|null $cursor the picture an earlier run stopped behind
+     * @param list<string> $formats
+     * @param float|null $deadline
+     * @param array $list jobs with `path` and `format`, collected for the next list
+     * @param array $totals counted up
+     * @param callable|null $progress
+     * @return string|null
+     */
+    private function convertWalk(
+        ?string $path,
+        ?string $cursor,
+        array $formats,
+        ?float $deadline,
+        array &$list,
+        array &$totals,
+        ?callable $progress
+    ): ?string {
+        $size = max(1, min(self::LIST_MOST, self::LIST_PER_THREAD * $this->converter->threads()));
+        $last = $cursor;
+        $idle = 0;
+        foreach ($this->walker->pictures($path, $cursor) as $picture => $stat) {
+            $totals['seen']++;
+            $jobs = $this->jobs($picture, $formats, $stat['mtime']);
+            if ($jobs === []) {
+                $last = $list === [] ? $picture : $last;
+                $idle++;
+                if ($idle % self::LOOK_EVERY === 0 && $this->over($deadline)) {
+                    $totals['left'] = true;
+                    break;
+                }
+                continue;
+            }
+            array_push($list, ...$jobs);
+            if (count($list) >= $size) {
+                if (!$this->flush($list, $deadline, $totals, $progress)) {
+                    break;
+                }
+                $last = $picture;
+                $this->keep($path === null, $last);
+            }
+        }
+        return $last;
+    }
+
+    /**
+     * The copies a picture still needs: one job for every format without a good copy or a marker.
+     *
+     * @param string $picture
+     * @param list<string> $formats
+     * @param int $mtime the modification time of the picture
+     * @return list<array{path:string, format:string}>
+     */
+    private function jobs(string $picture, array $formats, int $mtime): array
+    {
+        $jobs = [];
+        foreach ($formats as $format) {
+            if ($this->locator->copyState($picture, $format, $mtime) === null) {
+                $jobs[] = ['path' => $picture, 'format' => $format];
+            }
+        }
+        return $jobs;
+    }
+
+    /**
+     * Whether the run is neither stopped nor out of its budget.
+     *
+     * @param array $totals
+     * @return bool
+     */
+    private function through(array $totals): bool
+    {
+        return $totals['status'] === 'ok' && !$totals['left'];
+    }
+
+    /**
+     * The seconds left of the budget; null without one.
+     *
+     * @param float|null $deadline the time the budget ends at; null without one
+     * @return float|null
+     */
+    private function left(?float $deadline): ?float
+    {
+        return $deadline === null ? null : $deadline - $this->clock->now();
+    }
+
+    /**
+     * Whether the budget is used up.
+     *
+     * @param float|null $deadline
+     * @return bool
+     */
+    private function over(?float $deadline): bool
+    {
+        $seconds = $this->left($deadline);
+        return $seconds !== null && $seconds <= 0;
+    }
+
+    /**
      * Converts the list and empties it; false when the run has to end here.
      *
      * When the budget is used up the list stays as it is.
      *
      * @param array $list jobs with `path` and `format`; emptied when it was worked on
-     * @param callable $left the seconds left of the budget, or null without one
+     * @param float|null $deadline the time the budget ends at; null without one
      * @param array $totals counted up
      * @param callable|null $progress
      * @return bool
      */
-    private function flush(array &$list, callable $left, array &$totals, ?callable $progress): bool
+    private function flush(array &$list, ?float $deadline, array &$totals, ?callable $progress): bool
     {
-        $seconds = $left();
+        $seconds = $this->left($deadline);
         if ($seconds !== null && $seconds <= 0) {
             $totals['left'] = true;
             return false;
@@ -252,18 +329,11 @@ class Run
         $counts = $this->converter->convert($list, $seconds === null ? null : $seconds + self::OVERRUN);
         $this->add($totals, $counts);
         if ($counts['status'] === 'retry') {
-            foreach ($list as $n => $job) {
-                $seconds = $left();
-                if ($n > 0 && $seconds !== null && $seconds <= 0) {
-                    $totals['left'] = true;
-                    return false;
-                }
-                $counts = $this->converter->convert([$job]);
-                $this->add($totals, $counts);
-                if ($counts['status'] === 'stopped') {
-                    break;
-                }
-            }
+            $counts = $this->oneAtATime($list, $deadline, $totals);
+        }
+        if ($counts === null) {
+            $totals['left'] = true;
+            return false;
         }
         $list = [];
         if ($counts['status'] === 'stopped') {
@@ -275,6 +345,34 @@ class Run
             $progress($totals);
         }
         return true;
+    }
+
+    /**
+     * Hands the pictures of a list over one at a time, each with the program's own limit for one copy.
+     *
+     * The first one is handed over whatever the budget. Answers what the last one handed over gave;
+     * null when the budget ended before the list did.
+     *
+     * @param array $list jobs with `path` and `format`
+     * @param float|null $deadline
+     * @param array $totals counted up
+     * @return array<string, mixed>|null
+     */
+    private function oneAtATime(array $list, ?float $deadline, array &$totals): ?array
+    {
+        $counts = null;
+        foreach ($list as $n => $job) {
+            $over = $this->over($deadline);
+            if ($n > 0 && $over) {
+                return null;
+            }
+            $counts = $this->converter->convert([$job]);
+            $this->add($totals, $counts);
+            if ($counts['status'] === 'stopped') {
+                break;
+            }
+        }
+        return $counts;
     }
 
     /**

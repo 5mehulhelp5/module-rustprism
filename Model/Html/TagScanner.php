@@ -41,21 +41,21 @@ class TagScanner
      * A container is followed from its start tag to the end tag that closes it, counting the elements
      * of the same name inside. An end tag that is missing makes the container longer, never shorter.
      *
+     * The loop is a tokenizer and stays in one piece: every branch reads or changes the same few
+     * counters, and it runs once for every tag of every page.
+     *
      * @param string $html
      * @param list<string> $names lower-case tag names
      * @param list<string> $containers lower-case attribute names that make an element a container
      * @return list<array{name:string, start:int, end:int, attributes:array<string, string>, inPicture:bool,
      *     inContainer:bool, doubtful:bool}>
+     * @SuppressWarnings(PHPMD.CyclomaticComplexity)
+     * @SuppressWarnings(PHPMD.NPathComplexity)
      */
     public function scan(string $html, array $names = ['img'], array $containers = []): array
     {
         $wanted = array_fill_keys($names, true);
-        $marks = [];
-        foreach ($containers as $attribute) {
-            if (stripos($html, $attribute) !== false) {
-                $marks[] = $attribute;
-            }
-        }
+        $marks = $this->present($html, $containers);
         $container = null;
         $containerDepth = 0;
         $tags = [];
@@ -75,16 +75,10 @@ class TagScanner
             $closing = $next === '/';
             $nameAt = $at + ($closing ? 2 : 1);
             if ($nameAt >= $length || !ctype_alpha($html[$nameAt])) {
-                if (!$closing) {
-                    $at++;
-                    continue;
-                }
-                // `</` before anything but a letter: nothing for `</>`, otherwise a comment up to `>`
-                $end = strpos($html, '>', $nameAt);
-                if ($end === false) {
+                $at = $closing ? $this->afterStrayEndTag($html, $nameAt) : $at + 1;
+                if ($at < 0) {
                     break;
                 }
-                $at = $end + 1;
                 continue;
             }
             $nameLength = strcspn($html, self::SPACE . '/>', $nameAt);
@@ -124,10 +118,8 @@ class TagScanner
                 $pictures++;
             } elseif ($name === 'template') {
                 $templates++;
-            } elseif ($name === 'plaintext') {
-                break;
-            } elseif (isset(self::TEXT_ELEMENTS[$name])) {
-                $end = $name === 'script' ? $this->scriptEnd($html, $end) : $this->textEnd($html, $end, $name);
+            } elseif ($name === 'plaintext' || isset(self::TEXT_ELEMENTS[$name])) {
+                $end = $this->contentEnd($html, $end, $name);
                 if ($end < 0) {
                     break;
                 }
@@ -135,6 +127,57 @@ class TagScanner
             $at = $end;
         }
         return $tags;
+    }
+
+    /**
+     * The attribute names of the list that the page holds at all, anywhere in its text.
+     *
+     * @param string $html
+     * @param list<string> $attributes
+     * @return list<string>
+     */
+    private function present(string $html, array $attributes): array
+    {
+        $present = [];
+        foreach ($attributes as $attribute) {
+            if (stripos($html, $attribute) !== false) {
+                $present[] = $attribute;
+            }
+        }
+        return $present;
+    }
+
+    /**
+     * The offset after `</` before anything but a letter; -1 when it never ends.
+     *
+     * That is nothing for `</>`, and otherwise a comment up to `>`.
+     *
+     * @param string $html
+     * @param int $at the offset after the `</`
+     * @return int
+     */
+    private function afterStrayEndTag(string $html, int $at): int
+    {
+        $end = strpos($html, '>', $at);
+        return $end === false ? -1 : $end + 1;
+    }
+
+    /**
+     * The offset of the end tag that closes an element whose content is text; -1 when there is none.
+     *
+     * The content of a plaintext element is the rest of the page.
+     *
+     * @param string $html
+     * @param int $at the offset after the element's start tag
+     * @param string $name `plaintext` or one of TEXT_ELEMENTS
+     * @return int
+     */
+    private function contentEnd(string $html, int $at, string $name): int
+    {
+        if ($name === 'plaintext') {
+            return -1;
+        }
+        return $name === 'script' ? $this->scriptEnd($html, $at) : $this->textEnd($html, $at, $name);
     }
 
     /**
@@ -169,12 +212,16 @@ class TagScanner
     /**
      * Reads the attributes of a tag and answers the offset after its `>`; -1 when the tag never ends.
      *
+     * A tokenizer loop that stays in one piece: every branch moves the same offset forward.
+     *
      * @param string $html
      * @param int $at the offset after the tag's name
      * @param int $length
      * @param array<string,string>|null $attributes filled when it is an array
      * @param bool $doubtful set when an attribute is not written cleanly
      * @return int
+     * @SuppressWarnings(PHPMD.CyclomaticComplexity)
+     * @SuppressWarnings(PHPMD.NPathComplexity)
      */
     private function tagEnd(string $html, int $at, int $length, ?array &$attributes, bool &$doubtful): int
     {

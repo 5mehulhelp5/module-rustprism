@@ -4,6 +4,10 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Test\Unit\Model\Copy;
 
 use PHPUnit\Framework\TestCase;
+use Storeframe\Rustprism\Model\Copy\Converter;
+use Storeframe\Rustprism\Model\Readiness;
+use Storeframe\Rustprism\Model\VarFile;
+use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 use Storeframe\Rustprism\Model\Copy\Run;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Test\Unit\Fixture\Kit;
@@ -103,12 +107,18 @@ class RunTest extends TestCase
         $this->kit->picture('wysiwyg/a.jpg');
 
         $this->kit->run([Settings::XML_PATH_FORMATS => 'avif,webp'])->execute();
-        $this->assertSame(['copy', 'copy'], [$this->kit->state('wysiwyg/a.jpg', 'avif'), $this->kit->state('wysiwyg/a.jpg')]);
+        $this->assertSame(
+            ['copy', 'copy'],
+            [$this->kit->state('wysiwyg/a.jpg', 'avif'), $this->kit->state('wysiwyg/a.jpg')]
+        );
 
         $this->kit->picture('wysiwyg/b.jpg');
         $result = $this->kit->run()->execute(0.0, ['avif']);
         $this->assertSame(1, $result['done']);
-        $this->assertSame(['copy', 'none'], [$this->kit->state('wysiwyg/b.jpg', 'avif'), $this->kit->state('wysiwyg/b.jpg')]);
+        $this->assertSame(
+            ['copy', 'none'],
+            [$this->kit->state('wysiwyg/b.jpg', 'avif'), $this->kit->state('wysiwyg/b.jpg')]
+        );
     }
 
     public function testARunThatUsesUpItsBudgetIsContinuedByTheNextOne(): void
@@ -170,7 +180,10 @@ class RunTest extends TestCase
         $this->assertSame([1, 1, 0], [$result['seen'], $result['done'], $result['removed']]);
         $this->assertSame('none', $this->kit->state('catalog/product/b.jpg'));
         $this->assertFileExists($cursor);
-        $this->assertFileExists($this->kit->copy('wysiwyg/orphan.jpg'), 'the copy folder is cleared by whole walks only');
+        $this->assertFileExists(
+            $this->kit->copy('wysiwyg/orphan.jpg'),
+            'the copy folder is cleared by whole walks only'
+        );
     }
 
     public function testAWalkThatIsThroughClearsTheCopyFolderOfRemovedOriginals(): void
@@ -195,7 +208,11 @@ class RunTest extends TestCase
 
         $this->assertSame('locked', $result['status']);
         $this->assertSame(0, $this->kit->sandbox->binaryRuns());
-        $this->assertSame(['lock ' . Run::LOCK . ' 0'], $this->kit->locks->calls, 'it does not wait and does not unlock');
+        $this->assertSame(
+            ['lock ' . Run::LOCK . ' 0'],
+            $this->kit->locks->calls,
+            'it does not wait and does not unlock'
+        );
     }
 
     /**
@@ -247,7 +264,10 @@ class RunTest extends TestCase
         $this->assertStringStartsWith('the program refused the job list', $result['reason']);
         $this->assertSame(1, $this->kit->sandbox->binaryRuns());
         $this->assertSame('none', $this->kit->state($pictures[0]));
-        $this->assertNull($this->kit->varFile(Run::CURSOR_FILE), 'nothing was finished, so the next run starts at the beginning');
+        $this->assertNull(
+            $this->kit->varFile(Run::CURSOR_FILE),
+            'nothing was finished, so the next run starts at the beginning'
+        );
         $this->assertSame([], $this->kit->locks->held);
     }
 
@@ -287,6 +307,44 @@ class RunTest extends TestCase
         $second = $run->execute(10.0);
         $this->assertFalse($second['left']);
         $this->assertSame([3, 0], [$second['done'], $second['failed']]);
+    }
+
+    public function testAPictureStoppedBecauseTheBudgetEndedIsHandedOverAgainWithTheProgramsOwnLimit(): void
+    {
+        $picture = $this->kit->picture('wysiwyg/slow.jpg');
+        $nothing = ['done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0, 'bytes_in' => 0, 'bytes_out' => 0,
+            'seconds' => 0.0, 'reasons' => []];
+        $lists = [];
+        $converter = $this->createStub(Converter::class);
+        $converter->method('threads')->willReturn(2);
+        $converter->method('convert')->willReturnCallback(
+            function (array $jobs, ?float $limit = null) use (&$lists, $nothing): array {
+                $lists[] = [count($jobs), $limit];
+                return ['status' => $limit === null ? 'ok' : 'retry', 'done' => (int) ($limit === null)] + $nothing;
+            }
+        );
+        $filesystem = $this->kit->sandbox->mediaFilesystem();
+        $run = new Run(
+            Shop::settings(),
+            new Readiness(Shop::config(), $this->kit->binary, $filesystem),
+            $this->kit->locks,
+            $this->kit->walker,
+            $this->kit->locator,
+            $converter,
+            new VarFile($filesystem),
+            $this->kit->clock
+        );
+
+        $result = $run->execute(10.0);
+
+        $this->assertSame(
+            [[1, 40.0], [1, null]],
+            $lists,
+            'what is left of the budget and half a minute, then the limit of the program'
+        );
+        $this->assertSame(['ok', 1, 0], [$result['status'], $result['done'], $result['failed']]);
+        $this->assertFalse($result['left']);
+        $this->assertSame('none', $this->kit->state($picture), 'the stand-in wrote nothing, and neither did the run');
     }
 
     public function testTheLastRunIsWrittenDownAndProgressIsReported(): void

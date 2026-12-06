@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Test\Unit\Model\Copy;
 
+use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
@@ -132,7 +133,10 @@ class LocatorTest extends TestCase
 
         $located = $locator->fromUrl('https://media.shop.test/pub/media/wysiwyg/x.jpg');
         $this->assertSame('wysiwyg/x.jpg', $located['path']);
-        $this->assertSame('https://media.shop.test/pub/media/rustprism/wysiwyg/x.jpg.webp', $locator->copyUrl($located, 'webp'));
+        $this->assertSame(
+            'https://media.shop.test/pub/media/rustprism/wysiwyg/x.jpg.webp',
+            $locator->copyUrl($located, 'webp')
+        );
         $this->assertSame('wysiwyg/x.jpg', $locator->fromUrl('//media.shop.test/pub/media/wysiwyg/x.jpg')['path']);
         $this->assertNull($locator->fromUrl('/pub/media/wysiwyg/x.jpg'), 'the page host is not the media host');
         $this->assertNull($locator->fromUrl('https://shop.test/pub/media/wysiwyg/x.jpg'));
@@ -144,6 +148,17 @@ class LocatorTest extends TestCase
 
         $this->assertSame('wysiwyg/x.jpg', $locator->fromUrl('/shop-b/media/wysiwyg/x.jpg')['path']);
         $this->assertNull($locator->fromUrl('/media/wysiwyg/x.jpg'));
+    }
+
+    public function testAStoreThatCannotSayItsBaseUrlsMatchesNothing(): void
+    {
+        $store = $this->createStub(StoreInterface::class);
+        $stores = $this->createStub(StoreManagerInterface::class);
+        $stores->method('getStore')->willReturn($store);
+        $locator = $this->locator($stores);
+
+        $this->assertNull($locator->fromUrl('/media/wysiwyg/x.jpg'));
+        $this->assertNull($locator->fromUrl('https://shop.test/media/wysiwyg/x.jpg'));
     }
 
     public function testABaseUrlThatIsNoUrlMatchesNothing(): void
@@ -196,8 +211,14 @@ class LocatorTest extends TestCase
     {
         $locator = $this->locator();
 
-        $this->assertSame('rustprism/catalog/product/a/b/ab.jpg.avif', $locator->copyPath('catalog/product/a/b/ab.jpg', 'avif'));
-        $this->assertSame('rustprism/catalog/product/a/b/ab.png.avif', $locator->copyPath('catalog/product/a/b/ab.png', 'avif'));
+        $this->assertSame(
+            'rustprism/catalog/product/a/b/ab.jpg.avif',
+            $locator->copyPath('catalog/product/a/b/ab.jpg', 'avif')
+        );
+        $this->assertSame(
+            'rustprism/catalog/product/a/b/ab.png.avif',
+            $locator->copyPath('catalog/product/a/b/ab.png', 'avif')
+        );
         $this->assertSame(
             $this->sandbox->root . '/media/rustprism/wysiwyg/deep/x.jpg.webp',
             $locator->prepare('wysiwyg/deep/x.jpg', 'webp')
@@ -254,7 +275,10 @@ class LocatorTest extends TestCase
         $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 999));
         $this->assertNull($locator->copyState('wysiwyg/a.jpg', 'webp', 1001), 'the original is newer');
         $this->assertSame(['kind' => 'marker', 'size' => 0], $locator->copyState('wysiwyg/b.jpg', 'webp', 1000));
-        $this->assertNull($locator->copyState('wysiwyg/b.jpg', 'webp', 1001), 'a marker is tried again for a newer original');
+        $this->assertNull(
+            $locator->copyState('wysiwyg/b.jpg', 'webp', 1001),
+            'a marker is tried again for a newer original'
+        );
         $this->assertNull($locator->copyState('wysiwyg/c.jpg', 'webp', 1000));
     }
 
@@ -304,7 +328,10 @@ class LocatorTest extends TestCase
 
         $this->assertNull($locator->source('wysiwyg/link.jpg'));
         $this->assertNull($locator->source('wysiwyg/folder/y.jpg'));
-        $this->assertNotNull($locator->source('wysiwyg/inside.jpg'), 'a link that stays inside is a file like any other');
+        $this->assertNotNull(
+            $locator->source('wysiwyg/inside.jpg'),
+            'a link that stays inside is a file like any other'
+        );
     }
 
     public function testAMediaDirectoryThatIsItselfALinkWorks(): void

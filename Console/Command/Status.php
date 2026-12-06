@@ -80,35 +80,58 @@ class Status extends Command
         $output->writeln('compression:   ' . ($enabled ? 'on' : 'off') . ' (' . Settings::XML_PATH_ENABLED . ')'
             . ', formats: ' . ($formats === [] ? 'none' : implode(', ', $formats)));
         $problem = $this->run->problem();
-        if (!$enabled) {
-            $output->writeln('conversion:    OFF: no copies are made');
-        } elseif ($problem !== null) {
-            $output->writeln('conversion:    NOT READY: ' . $problem);
-        } else {
-            $output->writeln('conversion:    READY: a background job makes copies every five minutes');
-        }
+        $output->writeln('conversion:    ' . $this->conversion($enabled, $problem));
         $output->writeln('page output:   ' . ($this->settings->outputEnabled() ? 'on' : 'off')
             . ' (' . Settings::XML_PATH_OUTPUT_ENABLED . ', as set for the default store)');
         if ($storageProblem === null) {
-            $count = $this->walker->count($formats);
-            $output->writeln(sprintf('pictures:      %d (%s)', $count['pictures'], $this->megabytes($count['bytes'])));
-            foreach ($count['formats'] as $format => $numbers) {
-                $output->writeln(sprintf(
-                    '%-15s%d copies (%s of originals as %s), %d markers, %d waiting',
-                    $format . ':',
-                    $numbers['copies'],
-                    $this->megabytes($numbers['bytes_in']),
-                    $this->megabytes($numbers['bytes_out']),
-                    $numbers['markers'],
-                    $numbers['waiting']
-                ));
-            }
+            $this->showCounts($output, $formats);
         }
         $last = $this->run->last();
         $output->writeln('last run:      ' . ($last === null
             ? 'none recorded'
             : (string) ($last['time'] ?? '') . ': ' . $this->run->describe($last)));
         return $enabled && $problem !== null ? Command::FAILURE : Command::SUCCESS;
+    }
+
+    /**
+     * Whether copies are being made, in words.
+     *
+     * @param bool $enabled
+     * @param string|null $problem why a run would do nothing
+     * @return string
+     */
+    private function conversion(bool $enabled, ?string $problem): string
+    {
+        if (!$enabled) {
+            return 'OFF: no copies are made';
+        }
+        return $problem !== null
+            ? 'NOT READY: ' . $problem
+            : 'READY: a background job makes copies every five minutes';
+    }
+
+    /**
+     * Writes the pictures and their copies in numbers, from one walk of the media directory.
+     *
+     * @param OutputInterface $output
+     * @param list<string> $formats
+     * @return void
+     */
+    private function showCounts(OutputInterface $output, array $formats): void
+    {
+        $count = $this->walker->count($formats);
+        $output->writeln(sprintf('pictures:      %d (%s)', $count['pictures'], $this->megabytes($count['bytes'])));
+        foreach ($count['formats'] as $format => $numbers) {
+            $output->writeln(sprintf(
+                '%-15s%d copies (%s of originals as %s), %d markers, %d waiting',
+                $format . ':',
+                $numbers['copies'],
+                $this->megabytes($numbers['bytes_in']),
+                $this->megabytes($numbers['bytes_out']),
+                $numbers['markers'],
+                $numbers['waiting']
+            ));
+        }
     }
 
     /**

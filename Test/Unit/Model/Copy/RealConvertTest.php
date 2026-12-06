@@ -73,7 +73,10 @@ class RealConvertTest extends TestCase
                 if ($states[$picture . ' ' . $format] === 'copy') {
                     $copy = (string) file_get_contents($this->kit->copy($picture, $format));
                     $this->assertStringContainsString($signature, substr($copy, 0, 12), $picture);
-                    $this->assertLessThanOrEqual(filesize($this->kit->sandbox->root . '/media/' . $picture) * 0.9, strlen($copy));
+                    $this->assertLessThanOrEqual(
+                        filesize($this->kit->sandbox->root . '/media/' . $picture) * 0.9,
+                        strlen($copy)
+                    );
                     $this->assertSame(Kit::MTIME, filemtime($this->kit->copy($picture, $format)));
                     $this->assertTrue($this->kit->locator->offered($picture, $format));
                 }

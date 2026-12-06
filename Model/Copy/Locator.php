@@ -7,6 +7,7 @@ use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\DriverInterface;
 use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
+use Magento\Framework\Url\ScopeInterface as UrlScopeInterface;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Model\StoreManagerInterface;
 
@@ -384,11 +385,17 @@ class Locator implements ResetAfterRequestInterface
     /**
      * The ways a media URL of the request's store can start, the longest first.
      *
+     * None for a store that cannot say its base URLs (the store interface does not promise them; the
+     * store model has them): no URL is a media picture then, and pages stay as they are.
+     *
      * @return list<string>
      */
     private function prefixes(): array
     {
         $store = $this->storeManager->getStore();
+        if (!$store instanceof UrlScopeInterface) {
+            return [];
+        }
         $id = (string) $store->getId();
         if (isset($this->prefixes[$id])) {
             return $this->prefixes[$id];

@@ -1,10 +1,13 @@
 <?xml version="1.0"?>
-<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">
-                <item name="storeframe_rustprism_status" xsi:type="object">Storeframe\Rustprism\Console\Command\Status</item>
-                <item name="storeframe_rustprism_convert" xsi:type="object">Storeframe\Rustprism\Console\Command\Convert</item>
+                <item name="storeframe_rustprism_status"
+                      xsi:type="object">Storeframe\Rustprism\Console\Command\Status</item>
+                <item name="storeframe_rustprism_convert"
+                      xsi:type="object">Storeframe\Rustprism\Console\Command\Convert</item>
             </argument>
         </arguments>
     </type>
@@ -12,7 +15,6 @@
         <arguments>
             <argument name="readiness" xsi:type="object">Storeframe\Rustprism\Model\Readiness\Proxy</argument>
             <argument name="binary" xsi:type="object">Storeframe\Rustprism\Model\Binary\Proxy</argument>
-            <argument name="settings" xsi:type="object">Storeframe\Rustprism\Model\Copy\Settings\Proxy</argument>
             <argument name="walker" xsi:type="object">Storeframe\Rustprism\Model\Copy\Walker\Proxy</argument>
             <argument name="run" xsi:type="object">Storeframe\Rustprism\Model\Copy\Run\Proxy</argument>
         </arguments>

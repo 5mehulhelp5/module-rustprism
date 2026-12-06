@@ -7,6 +7,9 @@ use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Driver\File;
+use Magento\Framework\Filesystem\Driver\Http;
+use Magento\Framework\Filesystem\Driver\Zlib;
+use Magento\Framework\Filesystem\DriverInterface;
 
 /**
  * What the module needs from the shop it runs in: media files that are plain files on the local file
@@ -16,6 +19,13 @@ class Readiness
 {
     /** Where the shop keeps its media files: 0 for the file system, 1 for the database. */
     private const XML_PATH_MEDIA_STORAGE = 'system/media_storage_configuration/media_storage';
+
+    /**
+     * What every driver of a remote storage is. Named as text: the module that declares it need not
+     * be installed.
+     */
+    // phpcs:ignore Magento2.PHP.LiteralNamespaces -- text on purpose: the interface may not exist
+    private const REMOTE_DRIVER = 'Magento\\RemoteStorage\\Driver\\RemoteDriverInterface';
 
     /**
      * @param ScopeConfigInterface $scopeConfig
@@ -50,11 +60,27 @@ class Readiness
             return 'media files are kept in the database';
         }
         $driver = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->getDriver();
-        $class = get_class($driver);
-        $intercepted = get_parent_class($driver) === File::class && str_ends_with($class, '\\Interceptor');
-        if ($class !== File::class && !$intercepted) {
-            return 'the media directory is not on the local file system (driver ' . $class . ')';
+        if (!$this->local($driver)) {
+            return 'the media directory is not on the local file system (driver ' . get_class($driver) . ')';
         }
         return null;
+    }
+
+    /**
+     * Whether a driver reads and writes plain files of the local file system.
+     *
+     * That is the file driver and whatever is built on it (an interceptor, a preference, a subclass of
+     * a module), but not the framework's own subclasses that read from elsewhere (HTTP, compressed
+     * streams) and not a driver of a remote storage.
+     *
+     * @param DriverInterface $driver
+     * @return bool
+     */
+    private function local(DriverInterface $driver): bool
+    {
+        return $driver instanceof File
+            && !$driver instanceof Http
+            && !$driver instanceof Zlib
+            && !is_a($driver, self::REMOTE_DRIVER);
     }
 }

@@ -70,11 +70,18 @@ class TagScannerTest extends TestCase
             $tags[$tag['attributes']['alt'] ?? '-'] = $tag['attributes'];
         }
 
-        $this->assertSame(['alt' => 'T05 a > b', 'title' => 'x>y', 'src' => '/media/wysiwyg/a.jpg'], $tags['T05 a > b']);
+        $this->assertSame(
+            ['alt' => 'T05 a > b', 'title' => 'x>y', 'src' => '/media/wysiwyg/a.jpg'],
+            $tags['T05 a > b']
+        );
         $this->assertSame(['src' => '/media/wysiwyg/a.jpg', 'alt' => 'T06', 'width' => '300'], $tags['T06']);
         $this->assertSame(['src' => '/media/wysiwyg/a.jpg', 'alt' => 'T07', 'loading' => 'eager'], $tags['T07']);
         $this->assertSame('/media/wysiwyg/a.jpg?v=2&amp;x=1', $tags['T18']['src'], 'values are as written');
-        $this->assertSame(['src' => '/media/wysiwyg/a.jpg', 'alt' => 'T27', 'loading' => 'eager'], $tags['T27'], 'the first of a name counts');
+        $this->assertSame(
+            ['src' => '/media/wysiwyg/a.jpg', 'alt' => 'T27', 'loading' => 'eager'],
+            $tags['T27'],
+            'the first of a name counts'
+        );
         $this->assertSame("multi\n   line", $tags['T35']['class']);
         $this->assertSame(['src' => '/media/wysiwyg/a.jpg', 'alt' => 'T45', 'data-x' => ''], $tags['T45']);
         $this->assertSame(['alt' => 'T53', 'src' => '/media/wysiwyg/a.jpg'], $tags['T53']);
@@ -88,7 +95,10 @@ class TagScannerTest extends TestCase
         $links = $this->scan($this->traps(), ['link']);
 
         $this->assertCount(1, $links);
-        $this->assertSame(['rel' => 'preload', 'as' => 'image', 'href' => '/media/wysiwyg/hero.jpg'], $links[0]['attributes']);
+        $this->assertSame(
+            ['rel' => 'preload', 'as' => 'image', 'href' => '/media/wysiwyg/hero.jpg'],
+            $links[0]['attributes']
+        );
         $this->assertSame([], $this->scan($this->traps(), []));
     }
 
@@ -115,7 +125,8 @@ class TagScannerTest extends TestCase
         $scanner = new TagScanner();
         $whole = array_column($scanner->scan($html, ['img']), 'start');
 
-        for ($length = 0; $length <= strlen($html); $length += 7) {
+        $end = strlen($html);
+        for ($length = 0; $length <= $end; $length += 7) {
             $starts = array_column($scanner->scan(substr($html, 0, $length), ['img']), 'start');
             $this->assertSame($starts, array_slice($whole, 0, count($starts)), 'prefix of ' . $length . ' bytes');
         }
@@ -208,7 +219,10 @@ class TagScannerTest extends TestCase
 
         $this->assertSame([false], array_column($this->scan($html), 'inContainer'));
         $this->assertSame([false], array_column($this->scan($html, ['img'], ['data-other']), 'inContainer'));
-        $this->assertSame([true], array_column($this->scan($html, ['img'], ['data-other', 'data-gallery-role']), 'inContainer'));
+        $this->assertSame(
+            [true],
+            array_column($this->scan($html, ['img'], ['data-other', 'data-gallery-role']), 'inContainer')
+        );
     }
 
     public function testFollowingContainersChangesNothingElseAboutTheTags(): void

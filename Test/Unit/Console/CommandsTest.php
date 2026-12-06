@@ -60,8 +60,11 @@ class CommandsTest extends TestCase
      * @param int $verbosity
      * @return CommandTester
      */
-    private function runConvert(array $options = [], array $settings = [], int $verbosity = OutputInterface::VERBOSITY_NORMAL): CommandTester
-    {
+    private function runConvert(
+        array $options = [],
+        array $settings = [],
+        int $verbosity = OutputInterface::VERBOSITY_NORMAL
+    ): CommandTester {
         $tester = new CommandTester(new Convert($this->kit->run($settings)));
         $tester->execute($options, ['verbosity' => $verbosity]);
         return $tester;
@@ -81,7 +84,7 @@ class CommandsTest extends TestCase
 
         $this->assertSame(implode("\n", [
             'binary:        ' . $this->kit->binary->path(),
-            'version:       rustprism 0.2.0 (accepted: rustprism 0.2.0)',
+            'version:       rustprism 0.2.1 (accepted: rustprism 0.2.1)',
             'binary check:  ok',
             'storage:       ok',
             'compression:   on (rustprism/compression/enabled), formats: webp',
@@ -102,7 +105,10 @@ class CommandsTest extends TestCase
 
         $this->assertStringContainsString("formats: avif, webp\n", $display);
         $this->assertStringContainsString("pictures:      0 (0.0 MB)\navif:          0 copies", $display);
-        $this->assertStringContainsString("\nwebp:          0 copies (0.0 MB of originals as 0.0 MB), 0 markers, 0 waiting\n", $display);
+        $this->assertStringContainsString(
+            "\nwebp:          0 copies (0.0 MB of originals as 0.0 MB), 0 markers, 0 waiting\n",
+            $display
+        );
         $this->assertStringContainsString("last run:      none recorded\n", $display);
     }
 
@@ -112,9 +118,15 @@ class CommandsTest extends TestCase
 
         $tester = $this->showStatus([Settings::XML_PATH_ENABLED => '0', Settings::XML_PATH_OUTPUT_ENABLED => '0']);
 
-        $this->assertStringContainsString("version:       unavailable (accepted: rustprism 0.2.0)\n", $tester->getDisplay());
+        $this->assertStringContainsString(
+            "version:       unavailable (accepted: rustprism 0.2.1)\n",
+            $tester->getDisplay()
+        );
         $this->assertStringContainsString("binary check:  binary missing: ", $tester->getDisplay());
-        $this->assertStringContainsString("compression:   off (rustprism/compression/enabled), formats: webp\n", $tester->getDisplay());
+        $this->assertStringContainsString(
+            "compression:   off (rustprism/compression/enabled), formats: webp\n",
+            $tester->getDisplay()
+        );
         $this->assertStringContainsString("conversion:    OFF: no copies are made\n", $tester->getDisplay());
         $this->assertStringContainsString("page output:   off (", $tester->getDisplay());
         $this->assertSame(0, $tester->getStatusCode());
@@ -131,12 +143,18 @@ class CommandsTest extends TestCase
         $this->assertSame(1, $tester->getStatusCode());
 
         $tester = $this->showStatus(['system/media_storage_configuration/media_storage' => '1']);
-        $this->assertStringContainsString("storage:       media files are kept in the database\n", $tester->getDisplay());
+        $this->assertStringContainsString(
+            "storage:       media files are kept in the database\n",
+            $tester->getDisplay()
+        );
         $this->assertStringNotContainsString('pictures:', $tester->getDisplay(), 'nothing is counted on other storage');
         $this->assertSame(1, $tester->getStatusCode());
 
         $tester = $this->showStatus([Settings::XML_PATH_FORMATS => '']);
-        $this->assertStringContainsString("formats: none\nconversion:    NOT READY: no format is chosen\n", $tester->getDisplay());
+        $this->assertStringContainsString(
+            "formats: none\nconversion:    NOT READY: no format is chosen\n",
+            $tester->getDisplay()
+        );
         $this->assertSame(1, $tester->getStatusCode());
     }
 
@@ -154,7 +172,10 @@ class CommandsTest extends TestCase
 
         $tester->execute([]);
 
-        $this->assertSame("status:        unavailable: Call to undefined function proc_open()\n", $tester->getDisplay());
+        $this->assertSame(
+            "status:        unavailable: Call to undefined function proc_open()\n",
+            $tester->getDisplay()
+        );
         $this->assertSame(1, $tester->getStatusCode());
     }
 
@@ -197,8 +218,14 @@ class CommandsTest extends TestCase
 
         $tester = $this->runConvert(['--budget' => '10'], [], OutputInterface::VERBOSITY_VERBOSE);
 
-        $this->assertStringStartsWith("... 8 converted, 0 skipped, 0 failed\n16 pictures seen, 8 converted", $tester->getDisplay());
-        $this->assertStringEndsWith("; the time budget ended, the next run goes on behind wysiwyg/p07.jpg\n", $tester->getDisplay());
+        $this->assertStringStartsWith(
+            "... 8 converted, 0 skipped, 0 failed\n16 pictures seen, 8 converted",
+            $tester->getDisplay()
+        );
+        $this->assertStringEndsWith(
+            "; the time budget ended, the next run goes on behind wysiwyg/p07.jpg\n",
+            $tester->getDisplay()
+        );
         $this->assertSame(0, $tester->getStatusCode());
     }
 

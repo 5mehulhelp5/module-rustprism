@@ -225,7 +225,7 @@ class ImgRewriterTest extends TestCase
         ] as $attributes => $why) {
             $page = $this->page('<img src="/media/wysiwyg/a.jpg" ' . $attributes . '>');
 
-            $this->assertSame($page, $rewriter->rewrite($page), $attributes);
+            $this->assertSame($page, $rewriter->rewrite($page), $why . ': ' . $attributes);
         }
     }
 
@@ -272,7 +272,7 @@ class ImgRewriterTest extends TestCase
         foreach ($cases as $body => $why) {
             $page = $this->page($body);
 
-            $this->assertSame($page, $rewriter->rewrite($page), $body);
+            $this->assertSame($page, $rewriter->rewrite($page), $why . ': ' . $body);
         }
         foreach ([
             '<script type="text/x-magento-template"><img src="/media/wysiwyg/a.jpg"></script>',

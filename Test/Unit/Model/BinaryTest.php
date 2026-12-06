@@ -145,6 +145,7 @@ class BinaryTest extends TestCase
         file_put_contents($script, '<?php require $argv[1];'
             . '$sandbox = new \\' . Sandbox::class . '();'
             . 'try {' . $body . ' echo json_encode($say); } finally { $sandbox->remove(); }');
+        // phpcs:ignore Magento2.Security.InsecureFunction -- a PHP without proc_open has to be another process
         $run = proc_open(
             [PHP_BINARY, '-d', 'disable_functions=proc_open', '-d', 'display_errors=stderr', $script, $autoload],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
@@ -152,6 +153,7 @@ class BinaryTest extends TestCase
         );
         $out = stream_get_contents($pipes[1]);
         $err = stream_get_contents($pipes[2]);
+        // phpcs:ignore Magento2.Security.InsecureFunction -- waits for the process started above
         $this->assertSame(0, proc_close($run), $err . $out);
         return json_decode((string) $out, true);
     }
@@ -181,6 +183,35 @@ class BinaryTest extends TestCase
 
         $this->assertSame(2, $answer['exit']);
         $this->assertStringContainsString('job list unreadable', $answer['stderr']);
+    }
+
+    public function testAProgramStoppedAtTheTimeLimitIsReportedAsThatAndNotAsOneThatFailed(): void
+    {
+        $binary = $this->sandbox->binary();
+        $job = ['source' => '/a.jpg', 'target' => $this->sandbox->root . '/a.jpg.webp', 'format' => 'webp'];
+        $this->sandbox->binaryMode('hang');
+
+        $stopped = $binary->convert([$job], 0, 0.3);
+
+        $this->assertTrue($stopped['timed_out']);
+        $this->assertTrue($stopped['started']);
+        $this->assertSame(-1, $stopped['exit']);
+        $this->assertStringContainsString('stopped after 0.3 s', $stopped['stderr']);
+        $this->assertLessThan(5.0, $stopped['seconds']);
+    }
+
+    public function testAProgramThatEndsByItselfWasNotStoppedAtTheTimeLimit(): void
+    {
+        $binary = $this->sandbox->binary();
+        $job = ['source' => '/poison.jpg', 'target' => $this->sandbox->root . '/poison.jpg.webp', 'format' => 'webp'];
+
+        $this->assertFalse($binary->convert([])['timed_out'], 'a good ending');
+        $died = $binary->convert([$job]);
+        $this->assertNotSame(0, $died['exit']);
+        $this->assertFalse($died['timed_out'], 'killed by a signal of its own');
+        $this->sandbox->binaryMode('exit2');
+        $this->assertFalse($binary->convert([])['timed_out'], 'an error exit');
+        $this->assertFalse($this->sandbox->binaryWithoutFile(['/nowhere/nice'])->convert([])['timed_out']);
     }
 
     public function testALargeJobListDoesNotBlock(): void

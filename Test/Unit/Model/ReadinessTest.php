@@ -6,6 +6,8 @@ namespace Storeframe\Rustprism\Test\Unit\Model;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\WriteInterface;
 use Magento\Framework\Filesystem\Driver\File;
+use Magento\Framework\Filesystem\Driver\Http;
+use Magento\Framework\Filesystem\Driver\Zlib;
 use Magento\Framework\Filesystem\DriverInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Binary;
@@ -29,8 +31,11 @@ class ReadinessTest extends TestCase
      * @param string|null $binaryProblem
      * @return Readiness
      */
-    private function readiness(?DriverInterface $driver = null, array $settings = [], ?string $binaryProblem = null): Readiness
-    {
+    private function readiness(
+        ?DriverInterface $driver = null,
+        array $settings = [],
+        ?string $binaryProblem = null
+    ): Readiness {
         $binary = $this->createStub(Binary::class);
         $binary->method('problem')->willReturnCallback(function () use ($binaryProblem): ?string {
             $this->asked++;
@@ -65,7 +70,8 @@ class ReadinessTest extends TestCase
         $readiness = $this->readiness(null, ['system/media_storage_configuration/media_storage' => '1']);
 
         $this->assertSame('media files are kept in the database', $readiness->storageProblem());
-        $this->assertNull($this->readiness(null, ['system/media_storage_configuration/media_storage' => '0'])->storageProblem());
+        $files = $this->readiness(null, ['system/media_storage_configuration/media_storage' => '0']);
+        $this->assertNull($files->storageProblem());
     }
 
     public function testAMediaDirectoryThatIsNotOnThePlainFileDriverIsAProblem(): void
@@ -81,5 +87,54 @@ class ReadinessTest extends TestCase
     public function testAnInterceptedFileDriverIsStillThePlainFileDriver(): void
     {
         $this->assertNull($this->readiness(new Interceptor())->storageProblem());
+    }
+
+    public function testADriverBuiltOnTheFileDriverIsLocalWhateverItsName(): void
+    {
+        $preference = new class extends File {
+        };
+        $intercepted = new class extends Interceptor {
+        };
+
+        $this->assertNull($this->readiness($preference)->storageProblem());
+        $this->assertNull($this->readiness($intercepted)->storageProblem());
+    }
+
+    public function testTheFrameworksFileDriversThatReadFromElsewhereAreNotLocal(): void
+    {
+        foreach ([new Http(), new Zlib()] as $driver) {
+            $this->assertSame(
+                'the media directory is not on the local file system (driver ' . get_class($driver) . ')',
+                $this->readiness($driver)->storageProblem()
+            );
+        }
+    }
+
+    public function testARemoteStorageDriverIsNotLocalEvenWhenItIsBuiltOnTheFileDriver(): void
+    {
+        if (!interface_exists(\Magento\RemoteStorage\Driver\RemoteDriverInterface::class)) {
+            $this->markTestSkipped('The remote storage module is not installed.');
+        }
+        $remote = new class extends File implements \Magento\RemoteStorage\Driver\RemoteDriverInterface {
+            /**
+             * @inheritdoc
+             */
+            public function test(): void
+            {
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function getMetadata(string $path): array
+            {
+                return [];
+            }
+        };
+
+        $this->assertStringStartsWith(
+            'the media directory is not on the local file system (driver ',
+            (string) $this->readiness($remote)->storageProblem()
+        );
     }
 }

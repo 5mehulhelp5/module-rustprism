@@ -6,6 +6,7 @@ namespace Storeframe\Rustprism\Model\Copy;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\Directory\WriteInterface;
+use Storeframe\Rustprism\Model\Clock;
 
 /**
  * Walks the media directory: the pictures that get copies, and the copy folder for what is left of
@@ -15,10 +16,10 @@ use Magento\Framework\Filesystem\Directory\WriteInterface;
  * with the number of pictures and a walk can go on after any picture it stopped at. Each entry is
  * looked at once (one `stat`, through the directory's driver). A folder below the media directory
  * that holds a `.htaccess` file is somebody's private folder and is not entered either: its pictures
- * must not get copies that the web server hands out. The copy folder, Magento's temporary and import folders and the
- * folders the web server does not hand out are never entered (Model/Copy/Locator), and neither is a
- * folder that is a link: its pictures are found where they really are, and a link that leads back up
- * never ends.
+ * must not get copies that the web server hands out. The copy folder, Magento's temporary and import
+ * folders and the folders the web server does not hand out are never entered (Model/Copy/Locator),
+ * and neither is a folder that is a link: its pictures are found where they really are, and a link
+ * that leads back up never ends.
  */
 class Walker
 {
@@ -38,10 +39,12 @@ class Walker
     /**
      * @param Filesystem $filesystem
      * @param Locator $locator
+     * @param Clock $clock
      */
     public function __construct(
         private readonly Filesystem $filesystem,
-        private readonly Locator $locator
+        private readonly Locator $locator,
+        private readonly Clock $clock
     ) {
     }
 
@@ -61,13 +64,8 @@ class Walker
         $start = $start === null ? '' : trim($start, '/');
         $root = $this->root($media);
         if ($start !== '') {
-            if (!$this->locator->plain($start) || $this->locator->excluded($start)) {
+            if (!$this->walkable($start)) {
                 return;
-            }
-            for ($up = dirname($start); $up !== '.'; $up = dirname($up)) {
-                if ($this->locator->stat($up . '/' . self::PRIVATE_MARK) !== null) {
-                    return;
-                }
             }
             $file = $this->locator->eligible($start) ? $this->locator->stat($start) : null;
             if ($file !== null) {
@@ -84,7 +82,57 @@ class Walker
     }
 
     /**
+     * Whether a walk may start at a path.
+     *
+     * It may at a plain one, outside the folders that get no copies and outside every private folder.
+     *
+     * @param string $start a media-relative folder or file
+     * @return bool
+     */
+    private function walkable(string $start): bool
+    {
+        if (!$this->locator->plain($start) || $this->locator->excluded($start)) {
+            return false;
+        }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- a media-relative path, taken apart as text
+        for ($up = dirname($start); $up !== '.'; $up = dirname($up)) {
+            if ($this->locator->stat($up . '/' . self::PRIVATE_MARK) !== null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Where an entry of a folder lies to the path the walk goes on behind.
+     *
+     * @param string $name
+     * @param list<string>|null $trail the segments of that path from this folder on; set to null by
+     *     the first entry that comes after it, as do all the following ones
+     * @return array{0:bool, 1:list<string>|null} whether the entry is walked, and the trail for what
+     *     is below it
+     */
+    private function place(string $name, ?array &$trail): array
+    {
+        if ($trail === null) {
+            return [true, null];
+        }
+        $order = strcmp($name, $trail[0]);
+        if ($order < 0 || ($order === 0 && count($trail) === 1)) {
+            return [false, null];
+        }
+        if ($order === 0) {
+            return [true, array_slice($trail, 1)];
+        }
+        $trail = null;
+        return [true, null];
+    }
+
+    /**
      * The pictures of a folder and of the folders below it.
+     *
+     * One loop over the entries of the folder, with its checks in the order that spares looks at the
+     * file system. It stays in one piece because that order is the point of it.
      *
      * @param WriteInterface $media
      * @param string $root the real path of the media directory
@@ -93,6 +141,8 @@ class Walker
      *     on; null when everything here comes after it
      * @param int $depth
      * @return \Generator<string, array{size:int, mtime:int}>
+     * @SuppressWarnings(PHPMD.CyclomaticComplexity)
+     * @SuppressWarnings(PHPMD.NPathComplexity)
      */
     private function walk(WriteInterface $media, string $root, string $folder, ?array $trail, int $depth): \Generator
     {
@@ -103,17 +153,9 @@ class Walker
             return;
         }
         foreach ($names as $name) {
-            $behind = null;
-            if ($trail !== null) {
-                $order = strcmp($name, $trail[0]);
-                if ($order < 0 || ($order === 0 && count($trail) === 1)) {
-                    continue;
-                }
-                if ($order === 0) {
-                    $behind = array_slice($trail, 1);
-                } else {
-                    $trail = null;
-                }
+            [$walked, $behind] = $this->place($name, $trail);
+            if (!$walked) {
+                continue;
             }
             $path = $prefix . $name;
             if ($this->locator->skipped($name, $folder === '') || strlen($path) > Locator::MAX_PATH) {
@@ -163,7 +205,8 @@ class Walker
      * Cleans one folder of the copy folder; true when nothing is left in it.
      *
      * The folder of the originals is read once and every copy is looked up in its names, so a copy
-     * that has its original costs no look at the file system of its own.
+     * that has its original costs no look at the file system of its own. It stays in one piece: one
+     * loop in which every entry is kept, removed or entered, under one catch for whatever fails.
      *
      * @param WriteInterface $media
      * @param string $root
@@ -171,6 +214,7 @@ class Walker
      * @param int $depth
      * @param int $removed counted up
      * @return bool
+     * @SuppressWarnings(PHPMD.CyclomaticComplexity)
      */
     private function cleanFolder(WriteInterface $media, string $root, string $folder, int $depth, int &$removed): bool
     {
@@ -210,8 +254,10 @@ class Walker
     }
 
     /**
-     * The names in a folder of originals, as keys; none when the folder is gone, and null when it is
-     * there and cannot be read (nothing is known about its pictures then).
+     * The names in a folder of originals, as keys.
+     *
+     * None when the folder is gone, and null when it is there and cannot be read (nothing is known
+     * about its pictures then).
      *
      * @param WriteInterface $media
      * @param string $root
@@ -246,7 +292,8 @@ class Walker
      */
     private function leftover(string $name, int $mtime): bool
     {
-        return preg_match('/^\..+\.\d+-\d+\.tmp$/', $name) === 1 && $mtime < time() - self::LEFTOVER_AFTER;
+        return preg_match('/^\..+\.\d+-\d+\.tmp$/', $name) === 1
+            && $mtime < (int) $this->clock->now() - self::LEFTOVER_AFTER;
     }
 
     /**

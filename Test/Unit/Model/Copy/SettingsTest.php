@@ -27,7 +27,11 @@ class SettingsTest extends TestCase
             '' => [],
             'jpeg' => [],
         ] as $value => $formats) {
-            $this->assertSame($formats, Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(), (string) $value);
+            $this->assertSame(
+                $formats,
+                Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(),
+                (string) $value
+            );
         }
     }
 
@@ -57,8 +61,9 @@ class SettingsTest extends TestCase
         $config = $this->createMock(ScopeConfigInterface::class);
         $config->expects($this->exactly(2))->method('isSetFlag')->willReturnCallback(
             function (string $path, string $scope = ScopeConfigInterface::SCOPE_TYPE_DEFAULT): bool {
+                $perStore = $path === Settings::XML_PATH_OUTPUT_ENABLED;
                 $this->assertSame(
-                    $path === Settings::XML_PATH_OUTPUT_ENABLED ? ScopeInterface::SCOPE_STORE : ScopeConfigInterface::SCOPE_TYPE_DEFAULT,
+                    $perStore ? ScopeInterface::SCOPE_STORE : ScopeConfigInterface::SCOPE_TYPE_DEFAULT,
                     $scope,
                     $path
                 );
@@ -76,6 +81,10 @@ class SettingsTest extends TestCase
         $this->assertSame(['avif' => 65, 'webp' => 80], Settings::QUALITY);
         $this->assertSame(Settings::FORMATS, array_keys(Settings::QUALITY));
         $this->assertSame(Settings::FORMATS, array_keys(Settings::MIME));
-        $this->assertLessThan(300.0, Settings::BUDGET, 'a run ends before the next one of the five-minute schedule starts');
+        $this->assertLessThan(
+            300.0,
+            Settings::BUDGET,
+            'a run ends before the next one of the five-minute schedule starts'
+        );
     }
 }

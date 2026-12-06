@@ -17,6 +17,10 @@ use Storeframe\Rustprism\Model\Binary;
 
 /**
  * A temporary folder with a module folder (stand-in binary), a media folder and a var folder.
+ *
+ * It builds the framework's real directory objects, which is the coupling it has.
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class Sandbox
 {
@@ -163,7 +167,8 @@ class Sandbox
                 exit(2);
             }
             $stat = (string) @file_get_contents('/proc/self/stat');
-            file_put_contents(__DIR__ . '/last-nice', explode(' ', substr($stat, (int) strrpos($stat, ')') + 2))[16] ?? '');
+            $fields = explode(' ', substr($stat, (int) strrpos($stat, ')') + 2));
+            file_put_contents(__DIR__ . '/last-nice', $fields[16] ?? '');
             if ($mode === 'hang' || $mode === 'crash') {
                 // as the program does mid-write: a temporary file per target, named with its own pid
                 foreach (json_decode($input, true)['jobs'] as $n => $job) {
@@ -205,7 +210,8 @@ class Sandbox
                     $result = ['source' => $job['source'], 'target' => $job['target'], 'status' => 'failed',
                         'reason' => 'decode'];
                 } elseif (!str_starts_with($name, 'vanish')) {
-                    $temp = dirname($job['target']) . '/.' . basename($job['target']) . '.' . getmypid() . '-' . $n . '.tmp';
+                    $temp = dirname($job['target']) . '/.' . basename($job['target']) . '.' . getmypid()
+                        . '-' . $n . '.tmp';
                     file_put_contents($temp, 'copy');
                     rename($temp, $job['target']);
                 }
@@ -218,14 +224,14 @@ class Sandbox
                 $results = array_fill(0, count($results), 7);
             }
             if ($mode === 'noresults') {
-                echo json_encode(['version' => '0.2.0', 'results' => 'none']), "\n";
+                echo json_encode(['version' => '0.2.1', 'results' => 'none']), "\n";
                 exit(0);
             }
             if ($mode === 'list') {
                 echo json_encode([1, 2, 3]), "\n";
                 exit(0);
             }
-            echo json_encode(['version' => '0.2.0', 'results' => $results]), "\n";
+            echo json_encode(['version' => '0.2.1', 'results' => $results]), "\n";
             PHP;
         file_put_contents($file, str_replace('%VERSION%', $version, $script));
         chmod($file, 0755);

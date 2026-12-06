@@ -5,6 +5,7 @@ namespace Storeframe\Rustprism\Test\Unit\Plugin;
 
 use Magento\Framework\App\ResponseInterface;
 use Magento\Framework\HTTP\PhpEnvironment\Response;
+use Magento\Framework\ObjectManager\ResetAfterRequestInterface;
 use Magento\Framework\View\Result\Layout;
 use Magento\Framework\View\Result\Page;
 use PHPUnit\Framework\TestCase;
@@ -17,6 +18,10 @@ use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
 /**
  * When a rendered page is rewritten, and that a failure never reaches the visitor.
+ *
+ * The plugin is built from stand-ins of everything around it, which is the coupling this test has.
+ *
+ * @SuppressWarnings(PHPMD.CouplingBetweenObjects)
  */
 class RewritePicturesTest extends TestCase
 {
@@ -112,7 +117,8 @@ class RewritePicturesTest extends TestCase
     {
         $response = $this->response();
 
-        $this->plugin()->afterRenderResult($this->createStub(Page::class), 'whatever another plugin returned', $response);
+        $page = $this->createStub(Page::class);
+        $this->plugin()->afterRenderResult($page, 'whatever another plugin returned', $response);
 
         $this->assertCount(1, $this->asked);
         $this->assertTrue(is_subclass_of(Page::class, Layout::class));
@@ -195,6 +201,21 @@ class RewritePicturesTest extends TestCase
         $this->assertSame(['warning: Rustprism: a page went out without its copies: no disk'], $this->logged);
     }
 
+    public function testTheNextRequestOfALongRunningProcessLogsItsOwnFailure(): void
+    {
+        $plugin = $this->plugin();
+        $layout = $this->createStub(Layout::class);
+        $this->failure = new \RuntimeException('no disk');
+        $plugin->afterRenderResult($layout, $layout, $this->response());
+        $plugin->afterRenderResult($layout, $layout, $this->response());
+
+        $this->assertInstanceOf(ResetAfterRequestInterface::class, $plugin);
+        $plugin->_resetState();
+        $plugin->afterRenderResult($layout, $layout, $this->response());
+
+        $this->assertCount(2, $this->logged, 'once for the first request, once for the one after the reset');
+    }
+
     public function testThePluginSitsOnThePageResultOfTheStorefrontJustBeforeThePageCache(): void
     {
         $module = dirname(__DIR__, 3);
@@ -207,7 +228,10 @@ class RewritePicturesTest extends TestCase
         $this->assertSame(Layout::class, (string) $plugins[0]->xpath('..')[0]['name']);
         $this->assertSame([], $frontend->xpath('//preference'));
         $this->assertFileDoesNotExist($module . '/etc/adminhtml/di.xml');
-        $this->assertSame([], simplexml_load_file($module . '/etc/di.xml')->xpath('//plugin[contains(@type, "RewritePictures")]'));
+        $this->assertSame(
+            [],
+            simplexml_load_file($module . '/etc/di.xml')->xpath('//plugin[contains(@type, "RewritePictures")]')
+        );
 
         $method = new \ReflectionMethod(Layout::class, 'renderResult');
         $this->assertTrue($method->isPublic());

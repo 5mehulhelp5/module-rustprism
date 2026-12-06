@@ -9,7 +9,9 @@ use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
  * The background job that makes copies: every five minutes, in a cron group of its own that runs in a
- * separate process, for four minutes at most, so that one run has ended before the next begins.
+ * separate process, with a budget of four minutes. A run can go on past its budget, seven and a half
+ * minutes in all at the very latest (Model/Copy/Run); the lock of a run makes a job that begins
+ * meanwhile end at once, so two runs never work at the same time.
  *
  * It uses half the processor cores, and the program runs at the lowest priority
  * (Model/Copy/Converter). While the setting is off the job does nothing.

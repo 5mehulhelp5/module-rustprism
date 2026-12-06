@@ -147,18 +147,10 @@ class ImgRewriter
      */
     private function picture(array $tag, array $preloaded): ?array
     {
-        if ($tag['inPicture'] || $tag['inContainer'] || $tag['doubtful']) {
+        if ($this->leftAlone($tag)) {
             return null;
         }
         $attributes = $tag['attributes'];
-        foreach (self::SKIP_ATTRIBUTES as $name) {
-            if (isset($attributes[$name])) {
-                return null;
-            }
-        }
-        if (!isset($attributes['src']) || trim($attributes['src'], self::SPACE) === '') {
-            return null;
-        }
         $src = $this->locator->fromUrl($attributes['src']);
         if ($src === null) {
             return null;
@@ -167,18 +159,9 @@ class ImgRewriter
         $srcset = null;
         $sizes = '';
         if (isset($attributes['srcset'])) {
-            $srcset = [];
-            foreach (explode(',', $attributes['srcset']) as $candidate) {
-                $parts = preg_split('/[ \t\n\r\f]+/', trim($candidate, self::SPACE)) ?: [];
-                $located = count($parts) <= 2 ? $this->locator->fromUrl($parts[0]) : null;
-                if ($located === null || !preg_match('/^(?:|\d+w|\d+(?:\.\d+)?x)$/', $parts[1] ?? '')) {
-                    return null;
-                }
-                $srcset[] = [$located, $parts[1] ?? ''];
-                $shown[] = [$located, $parts[0]];
-            }
+            $srcset = $this->candidates($attributes['srcset'], $shown);
             $sizes = $attributes['sizes'] ?? '';
-            if (strpbrk($sizes, '"<>') !== false) {
+            if ($srcset === null || strpbrk($sizes, '"<>') !== false) {
                 return null;
             }
         }
@@ -188,6 +171,50 @@ class ImgRewriter
             }
         }
         return ['src' => $src, 'srcset' => $srcset, 'sizes' => $sizes];
+    }
+
+    /**
+     * Whether an `<img>` is left alone for what the tag itself says, before any URL is looked at.
+     *
+     * @param array<string,mixed> $tag
+     * @return bool
+     */
+    private function leftAlone(array $tag): bool
+    {
+        if ($tag['inPicture'] || $tag['inContainer'] || $tag['doubtful']) {
+            return true;
+        }
+        $attributes = $tag['attributes'];
+        foreach (self::SKIP_ATTRIBUTES as $name) {
+            if (isset($attributes[$name])) {
+                return true;
+            }
+        }
+        return !isset($attributes['src']) || trim($attributes['src'], self::SPACE) === '';
+    }
+
+    /**
+     * The pictures of a `srcset` with their descriptors.
+     *
+     * Null when one of them is no media picture that gets copies or is not written plainly.
+     *
+     * @param string $value the attribute as written
+     * @param array $shown every picture is added to this list with its URL as written
+     * @return list<array{0:array, 1:string}>|null
+     */
+    private function candidates(string $value, array &$shown): ?array
+    {
+        $srcset = [];
+        foreach (explode(',', $value) as $candidate) {
+            $parts = preg_split('/[ \t\n\r\f]+/', trim($candidate, self::SPACE)) ?: [];
+            $located = count($parts) <= 2 ? $this->locator->fromUrl($parts[0]) : null;
+            if ($located === null || !preg_match('/^(?:|\d+w|\d+(?:\.\d+)?x)$/', $parts[1] ?? '')) {
+                return null;
+            }
+            $srcset[] = [$located, $parts[1] ?? ''];
+            $shown[] = [$located, $parts[0]];
+        }
+        return $srcset;
     }
 
     /**

@@ -59,7 +59,7 @@ class Kit
         $this->clock = new FixedClock(2_000_000.0);
         $this->locks = new MemoryLocks();
         $this->locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem());
-        $this->walker = new Walker($this->sandbox->mediaFilesystem(), $this->locator);
+        $this->walker = new Walker($this->sandbox->mediaFilesystem(), $this->locator, $this->clock);
         $this->binary = $binary ?? $this->sandbox->binary();
     }
 
@@ -133,8 +133,12 @@ class Kit
      * @param int $mtime
      * @return string
      */
-    public function writeCopy(string $path, string $format = 'webp', string $content = 'copy', int $mtime = self::MTIME): string
-    {
+    public function writeCopy(
+        string $path,
+        string $format = 'webp',
+        string $content = 'copy',
+        int $mtime = self::MTIME
+    ): string {
         return $this->sandbox->media('rustprism/' . $path . '.' . $format, $content, $mtime);
     }
 

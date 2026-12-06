@@ -71,11 +71,14 @@ class Shop
     /**
      * A store manager whose current store has these base URLs.
      *
+     * It is as long as the store manager interface has methods to write out.
+     *
      * @param string $media the secure base media URL
      * @param string|null $unsecureMedia the plain one; the secure one for null
      * @param string $web the secure base URL
      * @param string|null $unsecureWeb the plain one; the secure one for null
      * @return StoreManagerInterface
+     * @SuppressWarnings(PHPMD.ExcessiveMethodLength)
      */
     public static function stores(
         string $media = 'https://shop.test/media/',

@@ -54,7 +54,8 @@ class WalkerTest extends TestCase
     public function testEveryPictureOfTheMediaDirectoryIsFoundInTheOrderOfTheNames(): void
     {
         $pictures = $this->tree();
-        foreach (['wysiwyg/x.gif', 'wysiwyg/x.svg', 'wysiwyg/x.webp', 'wysiwyg/readme.txt', 'wysiwyg/noextension'] as $other) {
+        $others = ['wysiwyg/x.gif', 'wysiwyg/x.svg', 'wysiwyg/x.webp', 'wysiwyg/readme.txt', 'wysiwyg/noextension'];
+        foreach ($others as $other) {
             $this->kit->sandbox->media($other);
         }
         mkdir($this->kit->sandbox->root . '/media/wysiwyg/folder.jpg');
@@ -68,9 +69,9 @@ class WalkerTest extends TestCase
     public function testTheCopyFolderAndTheFoldersThatGetNoCopiesAreNotEntered(): void
     {
         $this->kit->picture('wysiwyg/x.jpg');
-        foreach (['rustprism/wysiwyg/x.jpg', 'tmp/catalog/product/x.jpg', 'catalog/tmp/category/x.jpg', 'captcha/base/x.png',
-            'import/x.jpg', 'importexport/x.jpg', 'customer/a/x.jpg', 'customer_address/a/x.jpg',
-            'custom_options/quote/x.jpg', 'downloadable/x.jpg'] as $excluded) {
+        foreach (['rustprism/wysiwyg/x.jpg', 'tmp/catalog/product/x.jpg', 'catalog/tmp/category/x.jpg',
+            'captcha/base/x.png', 'import/x.jpg', 'importexport/x.jpg', 'customer/a/x.jpg',
+            'customer_address/a/x.jpg', 'custom_options/quote/x.jpg', 'downloadable/x.jpg'] as $excluded) {
             $this->kit->picture($excluded);
         }
 
@@ -170,17 +171,18 @@ class WalkerTest extends TestCase
     public function testTheCopyFolderIsClearedOfWhatBelongsToNoOriginal(): void
     {
         $this->kit->picture('wysiwyg/kept.jpg');
+        $now = (int) $this->kit->clock->time;
         $kept = [
             $this->kit->writeCopy('wysiwyg/kept.jpg'),
             $this->kit->writeCopy('wysiwyg/kept.jpg', 'avif', ''),
             $this->kit->sandbox->media('rustprism/wysiwyg/notes.txt', 'of somebody else'),
-            $this->kit->sandbox->media('rustprism/wysiwyg/.kept.jpg.webp.77-0.tmp', 'being written'),
+            $this->kit->sandbox->media('rustprism/wysiwyg/.kept.jpg.webp.77-0.tmp', 'being written', $now - 60),
         ];
         $gone = [
             $this->kit->writeCopy('wysiwyg/gone.jpg'),
             $this->kit->writeCopy('wysiwyg/gone.jpg', 'avif', ''),
             $this->kit->writeCopy('catalog/product/a/b/gone.png'),
-            $this->kit->sandbox->media('rustprism/wysiwyg/.old.jpg.webp.77-3.tmp', 'left behind', time() - 7200),
+            $this->kit->sandbox->media('rustprism/wysiwyg/.old.jpg.webp.77-3.tmp', 'left behind', $now - 7200),
         ];
         mkdir($this->kit->sandbox->root . '/media/rustprism/empty/deeper', 0777, true);
 
@@ -192,7 +194,10 @@ class WalkerTest extends TestCase
         foreach ($gone as $file) {
             $this->assertFileDoesNotExist($file);
         }
-        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism/catalog', 'emptied folders go');
+        $this->assertDirectoryDoesNotExist(
+            $this->kit->sandbox->root . '/media/rustprism/catalog',
+            'emptied folders go'
+        );
         $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism/empty');
         $this->assertFileExists($this->kit->sandbox->root . '/media/wysiwyg/kept.jpg', 'no original is touched');
         $this->assertSame(0, $this->kit->walker->clean(), 'a second pass finds nothing');
@@ -254,9 +259,13 @@ class WalkerTest extends TestCase
 
         $this->assertSame(4, $count['pictures']);
         $this->assertSame(167, $count['bytes']);
-        $this->assertSame(['copies' => 1, 'bytes_in' => 100, 'bytes_out' => 40, 'markers' => 1, 'waiting' => 2],
-            $count['formats']['webp']);
-        $this->assertSame(['copies' => 1, 'bytes_in' => 100, 'bytes_out' => 30, 'markers' => 0, 'waiting' => 3],
-            $count['formats']['avif']);
+        $this->assertSame(
+            ['copies' => 1, 'bytes_in' => 100, 'bytes_out' => 40, 'markers' => 1, 'waiting' => 2],
+            $count['formats']['webp']
+        );
+        $this->assertSame(
+            ['copies' => 1, 'bytes_in' => 100, 'bytes_out' => 30, 'markers' => 0, 'waiting' => 3],
+            $count['formats']['avif']
+        );
     }
 }

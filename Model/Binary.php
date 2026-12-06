@@ -20,7 +20,7 @@ use Magento\Framework\Component\ComponentRegistrar;
 class Binary
 {
     /** `rustprism --version` output this module release accepts. */
-    public const ACCEPTED_VERSION = 'rustprism 0.2.0';
+    public const ACCEPTED_VERSION = 'rustprism 0.2.1';
 
     /** Seconds the program may take to print its version. */
     private const VERSION_LIMIT = 5.0;
@@ -156,9 +156,11 @@ class Binary
         }
         $bin = $this->path();
         clearstatcache(true, $bin);
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the module's own file, by its absolute path
         if (!is_file($bin)) {
             return 'binary missing: ' . $bin;
         }
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the filesystem driver cannot ask this
         if (!is_executable($bin)) {
             return 'binary not executable: ' . $bin;
         }
@@ -180,7 +182,9 @@ class Binary
         $bin = $this->path();
         $pinFile = $bin . '.sha256';
         clearstatcache(true, $pinFile);
-        $pin = is_file($pinFile) ? strtolower(trim((string) strtok((string) file_get_contents($pinFile), " \n"))) : '';
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the module's own file, by its absolute path
+        $content = is_file($pinFile) ? (string) file_get_contents($pinFile) : '';
+        $pin = strtolower(trim((string) strtok($content, " \n")));
         if (!preg_match('/^[0-9a-f]{64}$/', $pin)) {
             return sprintf('bin/rustprism-%s.sha256 missing or invalid', $arch);
         }
@@ -192,8 +196,9 @@ class Binary
     }
 
     /**
-     * The `rustprism --version` output of the binary; null when the file may not be run (no build fits,
-     * it is missing, not executable or differs from its pin) or it fails.
+     * The `rustprism --version` output of the binary; null when it may not be run or it fails.
+     *
+     * It may not be run when no build fits, it is missing, not executable or differs from its pin.
      *
      * @return string|null
      */
@@ -233,26 +238,26 @@ class Binary
      * `nice` at the lowest priority when that is installed, and as usual when it is not: `nice`
      * replaces itself with the program, so the process that is watched and stopped is the program.
      * `started` says whether the program was started at all: when it is false, nothing was tried and
-     * `stderr` holds why. A binary with a problem (problem()) is not run. The program gets the cap on
-     * the pixels of an original (MAX_SOURCE_PIXELS).
+     * `stderr` holds why. `timed_out` says that the program was stopped because the limit was reached,
+     * which says nothing about the pictures of the list; a program that ended by itself, however badly,
+     * has it false. A binary with a problem (problem()) is not run. The program gets the cap on the
+     * pixels of an original (MAX_SOURCE_PIXELS).
      *
      * @param array $jobs
      * @param int $threads
      * @param float|null $limit
      * @param bool $lowPriority
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool, timed_out:bool}
      */
     public function convert(array $jobs, int $threads = 0, ?float $limit = null, bool $lowPriority = false): array
     {
-        $notStarted = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why,
-            'seconds' => 0.0, 'started' => false];
         $problem = $this->problem();
         if ($problem !== null) {
-            return $notStarted($problem);
+            return $this->notStarted($problem);
         }
         $input = json_encode(['jobs' => array_values($jobs)], JSON_UNESCAPED_SLASHES);
         if (!is_string($input)) {
-            return $notStarted('the job list cannot be written as JSON: ' . json_last_error_msg());
+            return $this->notStarted('the job list cannot be written as JSON: ' . json_last_error_msg());
         }
         $args = ['convert', '--max-source-pixels', (string) self::MAX_SOURCE_PIXELS];
         if ($threads > 0) {
@@ -272,11 +277,24 @@ class Binary
     private function nice(bool $lowPriority): array
     {
         foreach ($lowPriority ? ($this->niceFiles ?? self::NICE_FILES) : [] as $file) {
+            // phpcs:ignore Magento2.Functions.DiscouragedFunction -- a system program; the driver cannot ask this
             if (is_file($file) && is_executable($file)) {
                 return [$file, '-n', '19'];
             }
         }
         return [];
+    }
+
+    /**
+     * The answer when the program was not started.
+     *
+     * @param string $why
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool, timed_out:bool}
+     */
+    private function notStarted(string $why): array
+    {
+        return ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0, 'started' => false,
+            'timed_out' => false];
     }
 
     /**
@@ -290,20 +308,18 @@ class Binary
      * @param float $timeout
      * @param string|null $input
      * @param list<string> $starter a program and its arguments that start the binary in their place
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool, timed_out:bool}
      */
     private function run(array $args, float $timeout, ?string $input = null, array $starter = []): array
     {
-        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0,
-            'started' => false];
         $problem = $this->startProblem();
         if ($problem !== null) {
-            return $failed($problem);
+            return $this->notStarted($problem);
         }
         try {
             return $this->start($args, $timeout, $input, $starter);
         } catch (\Throwable $e) {
-            return $failed('the program could not be run: ' . $e->getMessage());
+            return $this->notStarted('the program could not be run: ' . $e->getMessage());
         }
     }
 
@@ -314,66 +330,27 @@ class Binary
      * @param float $timeout
      * @param string|null $input
      * @param list<string> $starter
-     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool}
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool, timed_out:bool}
      */
     private function start(array $args, float $timeout, ?string $input, array $starter = []): array
     {
         $start = microtime(true);
-        $failed = static fn (string $why): array => ['exit' => -1, 'stdout' => '', 'stderr' => $why, 'seconds' => 0.0,
-            'started' => false];
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- the module's own file, by its absolute path
         if (!is_file($this->path())) {
-            return $failed('binary missing: ' . $this->path());
+            return $this->notStarted('binary missing: ' . $this->path());
         }
-        $stdin = ['file', '/dev/null', 'r'];
-        if ($input !== null) {
-            $stdin = tmpfile();
-            if ($stdin === false || fwrite($stdin, $input) !== strlen($input) || !rewind($stdin)) {
-                return $failed('job list could not be handed over');
-            }
+        $stdin = $this->standardInput($input);
+        if ($stdin === null) {
+            return $this->notStarted('job list could not be handed over');
         }
         $spec = [0 => $stdin, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
         // phpcs:ignore Magento2.Security.InsecureFunction -- the module's own pinned binary, argument list, no shell
         $proc = proc_open([...$starter, $this->path(), ...$args], $spec, $pipes);
         if (!is_resource($proc)) {
-            return $failed('proc_open failed');
+            return $this->notStarted('proc_open failed');
         }
-        $out = '';
-        $err = '';
-        $exit = -1;
         try {
-            stream_set_blocking($pipes[1], false);
-            stream_set_blocking($pipes[2], false);
-            while (true) {
-                $read = [$pipes[1], $pipes[2]];
-                $w = null;
-                $e = null;
-                $wait = max(0.0, min(1.0, $timeout - (microtime(true) - $start)));
-                // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
-                if (@stream_select($read, $w, $e, (int) $wait, (int) (($wait - (int) $wait) * 1e6)) !== false) {
-                    foreach ($read as $p) {
-                        $chunk = (string) fread($p, 65536);
-                        if ($p === $pipes[1]) {
-                            $out .= $chunk;
-                        } else {
-                            $err .= $chunk;
-                        }
-                    }
-                }
-                // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
-                $status = proc_get_status($proc);
-                if (!$status['running']) {
-                    $exit = (int) $status['exitcode'];
-                    $out .= (string) stream_get_contents($pipes[1]);
-                    $err .= (string) stream_get_contents($pipes[2]);
-                    break;
-                }
-                if (microtime(true) - $start >= $timeout) {
-                    // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process above after its time limit
-                    proc_terminate($proc, 9);
-                    $err = trim($err . "\nstopped after " . round($timeout, 1) . ' s');
-                    break;
-                }
-            }
+            $answer = $this->watch($proc, $pipes[1], $pipes[2], $start + $timeout);
         } finally {
             // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
             if (proc_get_status($proc)['running']) {
@@ -381,12 +358,83 @@ class Binary
                 // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process started above
                 proc_terminate($proc, 9);
             }
+            // phpcs:disable Magento2.Functions.DiscouragedFunction -- pipes of the process, no files of a driver
             fclose($pipes[1]);
             fclose($pipes[2]);
+            // phpcs:enable Magento2.Functions.DiscouragedFunction
             // phpcs:ignore Magento2.Security.InsecureFunction -- releases the process started above
             proc_close($proc);
         }
-        return ['exit' => $exit, 'stdout' => $out, 'stderr' => $err, 'seconds' => microtime(true) - $start,
-            'started' => true];
+        if ($answer['timed_out']) {
+            $answer['stderr'] = trim($answer['stderr'] . "\nstopped after " . round($timeout, 1) . ' s');
+        }
+        return $answer + ['seconds' => microtime(true) - $start, 'started' => true];
+    }
+
+    /**
+     * What becomes the program's standard input.
+     *
+     * Nothing to read, or an unnamed temporary file that holds the input; null when that file could not
+     * be written.
+     *
+     * @param string|null $input
+     * @return resource|array{0:string, 1:string, 2:string}|null
+     */
+    private function standardInput(?string $input)
+    {
+        if ($input === null) {
+            return ['file', '/dev/null', 'r'];
+        }
+        $file = tmpfile();
+        // phpcs:ignore Magento2.Functions.DiscouragedFunction -- an unnamed temporary file, no path for a driver
+        if ($file === false || fwrite($file, $input) !== strlen($input) || !rewind($file)) {
+            return null;
+        }
+        return $file;
+    }
+
+    /**
+     * Collects what a started program writes until it ends, and stops it when its time is up.
+     *
+     * @param resource $proc the process
+     * @param resource $stdout the pipe of its standard output
+     * @param resource $stderr the pipe of its standard error
+     * @param float $until the time (microtime) at which it is stopped
+     * @return array{exit:int, stdout:string, stderr:string, timed_out:bool}
+     */
+    private function watch($proc, $stdout, $stderr, float $until): array
+    {
+        $answer = ['exit' => -1, 'stdout' => '', 'stderr' => '', 'timed_out' => false];
+        // phpcs:disable Magento2.Functions.DiscouragedFunction -- pipes of the process, no files of a driver
+        // phpcs:disable Magento2.Exceptions.TryProcessSystemResources -- the caller's try closes the pipes
+        stream_set_blocking($stdout, false);
+        stream_set_blocking($stderr, false);
+        while (true) {
+            $read = [$stdout, $stderr];
+            $w = null;
+            $e = null;
+            $wait = max(0.0, min(1.0, $until - microtime(true)));
+            // phpcs:ignore Generic.PHP.NoSilencedErrors -- a signal may interrupt the wait; false is handled
+            if (@stream_select($read, $w, $e, (int) $wait, (int) (($wait - (int) $wait) * 1e6)) !== false) {
+                foreach ($read as $pipe) {
+                    $answer[$pipe === $stdout ? 'stdout' : 'stderr'] .= (string) fread($pipe, 65536);
+                }
+            }
+            // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started by the caller
+            $status = proc_get_status($proc);
+            if (!$status['running']) {
+                $answer['exit'] = (int) $status['exitcode'];
+                $answer['stdout'] .= (string) stream_get_contents($stdout);
+                $answer['stderr'] .= (string) stream_get_contents($stderr);
+                return $answer;
+            }
+            if (microtime(true) >= $until) {
+                // phpcs:ignore Magento2.Security.InsecureFunction -- stops the process after its time limit
+                proc_terminate($proc, 9);
+                $answer['timed_out'] = true;
+                return $answer;
+            }
+        }
+        // phpcs:enable Magento2.Functions.DiscouragedFunction, Magento2.Exceptions.TryProcessSystemResources
     }
 }

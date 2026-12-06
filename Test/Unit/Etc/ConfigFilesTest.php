@@ -55,7 +55,10 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_FORMATS => ['1', '0', '0'],
             Settings::XML_PATH_OUTPUT_ENABLED => ['1', '1', '1'],
         ], $fields, 'making copies is set shop-wide, page output per website or store');
-        $this->assertStringContainsString('<source_model>' . Formats::class . '</source_model>', $this->file('etc/adminhtml/system.xml'));
+        $this->assertStringContainsString(
+            '<source_model>' . Formats::class . '</source_model>',
+            $this->file('etc/adminhtml/system.xml')
+        );
     }
 
     public function testThereIsNoTableNoObserverAndNoPreference(): void
@@ -98,7 +101,11 @@ class ConfigFilesTest extends TestCase
         $this->assertSame('Storeframe_Rustprism::picture.phtml', (string) $block['template']);
         $this->assertStringContainsString("'picture[data-rustprism]{display:contents}'", $template);
         $this->assertStringContainsString("Storeframe_Rustprism::js/picture-sources.js", $template);
-        $this->assertStringContainsString('$secureRenderer->renderTag(', $template, 'so that a content security policy lets them through');
+        $this->assertStringContainsString(
+            '$secureRenderer->renderTag(',
+            $template,
+            'so that a content security policy lets them through'
+        );
         $this->assertFileExists(dirname(__DIR__, 3) . '/view/frontend/web/js/picture-sources.js');
     }
 
@@ -119,7 +126,9 @@ class ConfigFilesTest extends TestCase
         $module = dirname(__DIR__, 3);
         $checked = 0;
         foreach (['Console', 'Cron', 'Model', 'Plugin'] as $folder) {
-            $files = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($module . '/' . $folder, \FilesystemIterator::SKIP_DOTS));
+            $files = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($module . '/' . $folder, \FilesystemIterator::SKIP_DOTS)
+            );
             foreach ($files as $file) {
                 $code = (string) file_get_contents($file->getPathname());
                 $this->assertStringStartsWith("<?php\ndeclare(strict_types=1);\n", $code, $file->getPathname());

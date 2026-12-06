@@ -20,7 +20,7 @@ result of the storefront), one cron job in a group of its own, two commands and 
 | `Model/Copy/Walker.php` | walks the media directory for pictures, and the copy folder for what is left of removed originals |
 | `Model/Copy/Converter.php` | hands a few pictures to the program and leaves a copy or a marker for each |
 | `Model/Copy/Run.php` | one run: lock, time budget, the place the next run goes on from |
-| `Cron/Convert.php` | the background job: every five minutes, four minutes at most |
+| `Cron/Convert.php` | the background job: every five minutes, with a budget of four minutes |
 | `Plugin/RewritePictures.php`, `Model/Html/` | offers the copies in storefront pages |
 | `view/frontend/` | one CSS rule and one small script, loaded only while page output is on |
 | `Model/Binary.php`, `Model/Readiness.php` | finds the binary, checks it, runs it without a shell; any problem means the module does nothing |
@@ -74,7 +74,9 @@ are under Stores > Configuration > Advanced > System > Cron like every group's).
   its four-minute budget before every list. The program may take what is left of the budget and half
   a minute for a list, so a run ends half a minute after its budget as a rule. At the very latest it
   ends three and a half minutes after it: when the program ends badly on a list right at the end, one
-  picture of that list is still handed over alone, with the three minutes one copy may take;
+  picture of that list is still handed over alone, with the three minutes one copy may take. A list
+  of one picture that is stopped because the budget ended is handed over once more in the same way,
+  so only a picture that had those three minutes gets a marker for taking too long;
 - uses half the processor cores (at least one), and starts the program through `nice` at the lowest
   priority where the system has `/usr/bin/nice` or `/bin/nice`;
 - when the budget ends, writes the picture it stopped behind to `var/rustprism/cursor.json`; the next
@@ -166,7 +168,7 @@ bin/magento rustprism:status
 
 ```
 binary:        /var/www/html/vendor/storeframe/module-rustprism/bin/rustprism-x86_64
-version:       rustprism 0.2.0 (accepted: rustprism 0.2.0)
+version:       rustprism 0.2.1 (accepted: rustprism 0.2.1)
 binary check:  ok
 storage:       ok
 compression:   on (rustprism/compression/enabled), formats: webp
@@ -293,6 +295,10 @@ still fewer bytes than without the copies (189 KB against 276 KB).
 - Pictures named in style sheets and inline styles (backgrounds).
 - GIF, SVG and pictures that already are WebP or AVIF.
 - Media in the database or on remote storage: no copies are made and pages are not rewritten.
+- Access rules that exist only in the web server's configuration: a folder that is protected by a
+  rule of the server (an nginx `location`, for example) and not by a `.htaccess` file gets copies
+  under `pub/media/rustprism/`, and the rule does not cover them there. Give the same path under the
+  copy folder the same rule.
 - A cache in front of Magento that keeps a page longer than Magento's own page cache does can keep a
   page that names a copy that was removed meanwhile; the original is then shown by the script.
 - WebKit (measured with 18.2) fetches the copy of a wrapped `loading="lazy"` image while it reads the
