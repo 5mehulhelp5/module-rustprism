@@ -87,7 +87,7 @@ class ConfigFilesTest extends TestCase
                 'magento/module-theme'],
             array_keys($composer['require'])
         );
-        $this->assertSame(['/rust'], $composer['archive']['exclude']);
+        $this->assertSame(['/rust', '/RESEARCH.md'], $composer['archive']['exclude']);
         $this->assertSame('magento2-module', $composer['type']);
     }
 
