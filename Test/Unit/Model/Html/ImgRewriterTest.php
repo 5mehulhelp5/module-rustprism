@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
+use Storeframe\Rustprism\Model\Html\Preloads;
 use Storeframe\Rustprism\Model\Html\TagScanner;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
@@ -41,11 +42,8 @@ class ImgRewriterTest extends TestCase
      */
     private function rewriter(array $settings = []): ImgRewriter
     {
-        return new ImgRewriter(
-            new TagScanner(),
-            new Locator(Shop::stores(), $this->sandbox->mediaFilesystem()),
-            Shop::settings($settings)
-        );
+        $locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem());
+        return new ImgRewriter(new TagScanner(), $locator, Shop::settings($settings), new Preloads($locator));
     }
 
     /**
@@ -263,9 +261,11 @@ class ImgRewriterTest extends TestCase
             '<img src="/media/wysiwyg/a.gif">' => 'not-a-media-picture',
             '<img src="{{media url=wysiwyg/a.jpg}}">' => 'not-a-media-picture',
             '<img src="/media/wysiwyg/a.jpg&amp;x">' => 'not-a-media-picture',
-            '<link rel="preload" as="image" href="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
-            '<img src="/media/wysiwyg/a.jpg"><link rel="preload" as="image" href="/media/wysiwyg/a.jpg">' => 'preloaded',
-            '<link rel="prefetch PRELOAD" as="IMAGE" href="https://shop.test/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
+            '<link rel="preload" as="image" type="image/jpeg" href="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">' => 'preloaded with a type',
+            '<img src="/media/wysiwyg/a.jpg"><link rel="preload" as="image" href="/media/wysiwyg/a.jpg" <b>>' => 'preloaded, doubtful',
+            '<link rel="prefetch PRELOAD" as="IMAGE" href="https://shop.test/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg" data-src="x">' => 'preloaded, one img stays',
+            '<link rel="preload" as="image" href="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a.jpg 1x, /media/wysiwyg/unknown.jpg 2x">' => 'preloaded, img without all copies',
+            '<link rel="preload" as="image" href="/media/wysiwyg/a.jpg">' => 'preloaded, no img',
             '<link rel="preload" as="image" imagesrcset="/media/wysiwyg/x.jpg 1x, /media/wysiwyg/a.jpg 2x"><img src="/media/wysiwyg/a.jpg">' => 'preloaded',
             '<img src="/media/wysiwyg/unknown.jpg">' => 'no-copy',
         ];
@@ -286,6 +286,45 @@ class ImgRewriterTest extends TestCase
 
             $this->assertSame($page, $rewriter->rewrite($page), $body);
         }
+    }
+
+    public function testAnImagePreloadFollowsItsPictureToTheCopy(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
+        $wrapped = '<picture data-rustprism>' . self::WEBP_A . '<img src="/media/wysiwyg/a.jpg"></picture>';
+
+        $this->assertSame(
+            $this->page('<link type="image/webp" rel="preload" as="image" href="/media/optimized/wysiwyg/a.jpg.webp" fetchpriority=high />'
+                . $wrapped . $wrapped),
+            $this->rewriter()->rewrite($this->page('<link rel="preload" as="image" href="/media/wysiwyg/a.jpg" fetchpriority=high />'
+                . '<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">'))
+        );
+        $this->assertSame(
+            $this->page('<picture data-rustprism><source type="image/webp" srcset="/media/optimized/wysiwyg/b.jpg.webp 300w, '
+                . '/media/optimized/wysiwyg/a.jpg.webp 600w" sizes="50vw"><img src="/media/wysiwyg/a.jpg" '
+                . 'srcset="/media/wysiwyg/b.jpg 300w, /media/wysiwyg/a.jpg 600w" sizes="50vw"></picture>'
+                . '<LINK type="image/webp" REL=preload as=\'image\' HREF="/media/optimized/wysiwyg/a.jpg.webp" '
+                . 'imagesrcset="/media/optimized/wysiwyg/b.jpg.webp 300w, /media/optimized/wysiwyg/a.jpg.webp 600w" imagesizes="50vw">'),
+            $this->rewriter()->rewrite($this->page('<img src="/media/wysiwyg/a.jpg" '
+                . 'srcset="/media/wysiwyg/b.jpg 300w, /media/wysiwyg/a.jpg 600w" sizes="50vw">'
+                . '<LINK REL=preload as=\'image\' HREF=/media/wysiwyg/a.jpg '
+                . 'imagesrcset="/media/wysiwyg/b.jpg 300w,/media/wysiwyg/a.jpg 600w" imagesizes="50vw">'))
+        );
+    }
+
+    public function testAPreloadTakesTheFormatItsPictureGetsFirstOrStays(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
+        $this->done('avif', 'wysiwyg/a.jpg');
+        $both = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp']);
+
+        $this->assertStringContainsString(
+            '<link type="image/avif" rel="preload" as="image" href="/media/optimized/wysiwyg/a.jpg.avif"><picture',
+            $both->rewrite($this->page('<link rel="preload" as="image" href="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/a.jpg">'))
+        );
+        $mixed = $this->page('<link rel="preload" as="image" href="/media/wysiwyg/a.jpg">'
+            . '<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a.jpg 1x, /media/wysiwyg/b.jpg 2x">');
+        $this->assertSame($mixed, $both->rewrite($mixed), 'the img gets WebP first, the preload would name AVIF');
     }
 
     public function testAPreloadOfAnotherPictureOrAnotherKindChangesNothing(): void
@@ -477,6 +516,11 @@ class ImgRewriterTest extends TestCase
 
         $this->assertSame($named, $this->hinting(false, true)->rewrite($named));
         $this->assertSame($preload, $this->hinting(false, true)->rewrite($preload));
+
+        $this->sandbox->media('wysiwyg/a.jpg', 'an original', 1000);
+        $this->sandbox->media('optimized/wysiwyg/a.jpg.webp', 'copy', 1000);
+        $moved = $this->page('<link rel="preload" as="image" href="/media/wysiwyg/a.jpg"><main><img src="/media/wysiwyg/a.jpg" width="800"></main>');
+        $this->assertStringNotContainsString('fetchpriority', $this->rewriter([Settings::XML_PATH_PRIORITY => true])->rewrite($moved));
 
         $font = str_replace('<title>', '<link rel="preload" as="font" href="/f.woff2" fetchpriority="high"><title>', $this->page('<main><img src="/1.jpg" width="800"></main>'));
         $this->assertStringContainsString('<img fetchpriority="high" src="/1.jpg"', $this->hinting(false, true)->rewrite($font));

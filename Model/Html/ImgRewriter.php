@@ -22,7 +22,14 @@ use Storeframe\Rustprism\Model\Copy\Settings;
  * an element whose content a page script replaces or that opts out, with one of the attributes that
  * say a script sets its picture or that opt it out, without a `src` that is a plain URL of a media
  * picture (a query string, another host, a data URI, a folder that gets no copies), named by an image
- * preload of the page, written in a way that leaves any doubt, and every picture without a good copy.
+ * preload of the page that stays as it is, written in a way that leaves any doubt, and every picture
+ * without a good copy.
+ *
+ * An image preload (`<link rel="preload" as="image">`) follows its picture: when every picture it
+ * names has a copy, and every `<img>` that shows one of them is wrapped with that same format first,
+ * the preload names the copies and their type, so the browser loads one file and not two. A preload
+ * that already has a `type`, that names anything else or that is written in a doubtful way stays, and
+ * so do the pictures it names.
  *
  * Whether a copy is good is read from the files (Model/Copy/Locator): one look per copy and one per
  * original, remembered for the request.
@@ -66,11 +73,13 @@ class ImgRewriter
      * @param TagScanner $scanner
      * @param Locator $locator
      * @param Settings $settings
+     * @param Preloads $preloads
      */
     public function __construct(
         private readonly TagScanner $scanner,
         private readonly Locator $locator,
-        private readonly Settings $settings
+        private readonly Settings $settings,
+        private readonly Preloads $preloads
     ) {
     }
 
@@ -90,9 +99,10 @@ class ImgRewriter
             return $html;
         }
         $tags = $this->scanner->scan($html, ['img', 'link', 'main'], self::CONTAINER_ATTRIBUTES);
-        $preloaded = $this->preloaded($tags);
-        $hints = $this->hints($tags, $lazy, $priority && $preloaded === []);
-        return $this->changed($html, $tags, $formats, $preloaded, $hints);
+        $moved = $this->preloads->moved($html, $tags, $formats, fn (array $tag): ?array => $this->picture($tag, []));
+        $preloaded = $this->preloads->named($tags, $moved);
+        $hints = $this->hints($tags, $lazy, $priority && $preloaded === [] && $moved === []);
+        return $this->changed($html, $tags, $formats, $preloaded, $hints, $moved);
     }
 
     /**
@@ -103,13 +113,26 @@ class ImgRewriter
      * @param list<string> $formats
      * @param array<string,true> $preloaded
      * @param array<int,array<string,string|null>> $hints
+     * @param array<int,string> $moved the image preloads that name copies, by their index in the tags
      * @return string
      */
-    private function changed(string $html, array $tags, array $formats, array $preloaded, array $hints): string
-    {
+    private function changed(
+        string $html,
+        array $tags,
+        array $formats,
+        array $preloaded,
+        array $hints,
+        array $moved
+    ): string {
         $pieces = [];
         $from = 0;
         foreach ($tags as $index => $tag) {
+            if (isset($moved[$index])) {
+                $pieces[] = substr($html, $from, $tag['start'] - $from);
+                $pieces[] = $moved[$index];
+                $from = $tag['end'];
+                continue;
+            }
             $sources = $formats === [] ? '' : $this->sources($this->picture($tag, $preloaded), $formats);
             if ($sources === '' && !isset($hints[$index])) {
                 continue;
@@ -238,40 +261,6 @@ class ImgRewriter
     }
 
     /**
-     * The pictures an image preload of the page names: URLs as written, and media paths.
-     *
-     * @param list<array<string,mixed>> $tags
-     * @return array<string, true>
-     */
-    private function preloaded(array $tags): array
-    {
-        $named = [];
-        foreach ($tags as $tag) {
-            $attributes = $tag['attributes'];
-            $relations = preg_split('/[ \t\n\r\f]+/', strtolower($attributes['rel'] ?? '')) ?: [];
-            if ($tag['name'] !== 'link' || strtolower(trim($attributes['as'] ?? '', self::SPACE)) !== 'image'
-                || !in_array('preload', $relations, true)) {
-                continue;
-            }
-            $urls = [trim($attributes['href'] ?? '', self::SPACE)];
-            foreach (explode(',', $attributes['imagesrcset'] ?? '') as $candidate) {
-                $urls[] = (string) strtok(trim($candidate, self::SPACE), self::SPACE);
-            }
-            foreach ($urls as $url) {
-                if ($url === '') {
-                    continue;
-                }
-                $named['url ' . $url] = true;
-                $located = $this->locator->fromUrl($url);
-                if ($located !== null) {
-                    $named['path ' . $located['path']] = true;
-                }
-            }
-        }
-        return $named;
-    }
-
-    /**
      * What an `<img>` shows, when it is one whose copies may be offered; null when it is left alone.
      *
      * @param array<string,mixed> $tag
@@ -292,7 +281,7 @@ class ImgRewriter
         $srcset = null;
         $sizes = '';
         if (isset($attributes['srcset'])) {
-            $srcset = $this->candidates($attributes['srcset'], $shown);
+            $srcset = $this->preloads->candidates($attributes['srcset'], $shown);
             $sizes = $attributes['sizes'] ?? '';
             if ($srcset === null || strpbrk($sizes, '"<>') !== false) {
                 return null;
@@ -335,30 +324,6 @@ class ImgRewriter
             }
         }
         return !isset($attributes['src']) || trim($attributes['src'], self::SPACE) === '';
-    }
-
-    /**
-     * The pictures of a `srcset` with their descriptors.
-     *
-     * Null when one of them is no media picture that gets copies or is not written plainly.
-     *
-     * @param string $value the attribute as written
-     * @param array $shown every picture is added to this list with its URL as written
-     * @return list<array{0:array, 1:string}>|null
-     */
-    private function candidates(string $value, array &$shown): ?array
-    {
-        $srcset = [];
-        foreach (explode(',', $value) as $candidate) {
-            $parts = preg_split('/[ \t\n\r\f]+/', trim($candidate, self::SPACE)) ?: [];
-            $located = count($parts) <= 2 ? $this->locator->fromUrl($parts[0]) : null;
-            if ($located === null || !preg_match('/^(?:|\d+w|\d+(?:\.\d+)?x)$/', $parts[1] ?? '')) {
-                return null;
-            }
-            $srcset[] = [$located, $parts[1] ?? ''];
-            $shown[] = [$located, $parts[0]];
-        }
-        return $srcset;
     }
 
     /**

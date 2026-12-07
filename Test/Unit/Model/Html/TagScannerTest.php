@@ -96,7 +96,7 @@ class TagScannerTest extends TestCase
 
         $this->assertCount(1, $links);
         $this->assertSame(
-            ['rel' => 'preload', 'as' => 'image', 'href' => '/media/wysiwyg/hero.jpg'],
+            ['rel' => 'preload', 'as' => 'image', 'type' => 'image/jpeg', 'href' => '/media/wysiwyg/hero.jpg'],
             $links[0]['attributes']
         );
         $this->assertSame([], $this->scan($this->traps(), []));

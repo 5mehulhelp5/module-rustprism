@@ -169,8 +169,13 @@ Left exactly as they are:
   `<a href="…" data-rustprism-skip><img src="…"></a>`;
 - an `<img>` whose `src` is not a plain URL of a media picture of the store: a query string, another
   host, a data URI, a folder that gets no copies;
-- a picture that an image preload of the page names (`<link rel="preload" as="image">`), which would
-  otherwise be downloaded twice;
+- a picture that an image preload of the page names (`<link rel="preload" as="image">`) when that
+  preload stays as it is, which would otherwise be downloaded twice. Since 0.4.1 a preload follows its
+  picture: when every picture it names has a copy, and every `<img>` that shows one of them is wrapped
+  with the same format first, the preload names the copies and gets their `type`. A preload that
+  already has a `type`, or that names anything without a copy, stays, and so do its pictures. Found
+  on a real shop where another module preloads the first pictures of every page: before this, exactly
+  the pictures that matter most for the first view kept their JPEG;
 - a tag that is written in a way that leaves a doubt about its attributes;
 - every picture without a good copy.
 
