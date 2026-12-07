@@ -81,11 +81,12 @@ Stores > Configuration > Advanced > System > Rustprism. All are off by default.
 | Make smaller copies of pictures | `rustprism/compression/enabled` | shop |
 | Formats of the copies: WebP (default), AVIF, or both | `rustprism/compression/formats` | shop |
 | Offer the copies in storefront pages | `rustprism/output/enabled` | website, store |
+| Offer the copies for background pictures named in the page's style blocks | `rustprism/output/backgrounds` | website, store |
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
 
 WebP is the default because an AVIF copy takes about ten times the processor time for a third
-fewer bytes. Clean the page cache after changing a setting of the last three.
+fewer bytes. Clean the page cache after changing a setting of the last four.
 
 ## Commands
 

@@ -9,6 +9,7 @@
             </compression>
             <output>
                 <enabled>0</enabled>
+                <backgrounds>0</backgrounds>
                 <lazy>0</lazy>
                 <priority>0</priority>
             </output>

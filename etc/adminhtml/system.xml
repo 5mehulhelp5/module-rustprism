@@ -34,6 +34,16 @@
                         storefront afterwards.
                     </comment>
                 </field>
+                <field id="output_backgrounds" translate="label comment" type="select" sortOrder="35"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Offer the copies for background pictures too</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/backgrounds</config_path>
+                    <comment>
+                        A background picture that a style block of the page names gets its copy next to it.
+                        Needs "Offer the copies in storefront pages". Style sheets in files are not read.
+                    </comment>
+                </field>
                 <field id="output_lazy" translate="label comment" type="select" sortOrder="40"
                        showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
                     <label>Load pictures further down the page later</label>

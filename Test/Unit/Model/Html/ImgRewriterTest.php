@@ -6,6 +6,7 @@ namespace Storeframe\Rustprism\Test\Unit\Model\Html;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
 use Storeframe\Rustprism\Model\Copy\Settings;
+use Storeframe\Rustprism\Model\Html\Backgrounds;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Html\Preloads;
 use Storeframe\Rustprism\Model\Html\TagScanner;
@@ -43,7 +44,8 @@ class ImgRewriterTest extends TestCase
     private function rewriter(array $settings = []): ImgRewriter
     {
         $locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem());
-        return new ImgRewriter(new TagScanner(), $locator, Shop::settings($settings), new Preloads($locator));
+        return new ImgRewriter(new TagScanner(), $locator, Shop::settings($settings), new Preloads($locator),
+            new Backgrounds($locator));
     }
 
     /**
@@ -539,6 +541,89 @@ class ImgRewriterTest extends TestCase
         $this->assertSame(
             $this->page('<main><img fetchpriority="high" src="/media/wysiwyg/a.jpg" width="900"><img src="/2.jpg"><img loading="lazy" src="/media/wysiwyg/a.jpg"></main>'),
             $this->hinting(true, true)->rewrite($page, false)
+        );
+    }
+
+    public function testABackgroundPictureInAStyleElementGetsItsCopyBehindItWhenTheSettingIsOn(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.png');
+        $this->done('avif', 'wysiwyg/b.png');
+        $css = ".hero { background-image: url('/media/wysiwyg/a.jpg'); color: red }"
+            . '.b{background:#fff url(/media/wysiwyg/b.png) no-repeat center !important}';
+        $page = $this->page('<style>' . $css . '</style><img src="/static/x.png">');
+        $both = [Settings::XML_PATH_FORMATS => 'avif,webp', Settings::XML_PATH_BACKGROUNDS => true];
+
+        $this->assertSame($page, $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp'])->rewrite($page));
+        $out = $this->rewriter($both)->rewrite($page);
+        $this->assertSame(
+            $this->page(
+                "<style>.hero { background-image: url('/media/wysiwyg/a.jpg')"
+                . ';background-image:image-set(url("/media/optimized/wysiwyg/a.jpg.webp") type("image/webp"),'
+                . 'url("/media/wysiwyg/a.jpg")); color: red }'
+                . '.b{background:#fff url(/media/wysiwyg/b.png) no-repeat center !important'
+                . ';background-image:image-set(url("/media/optimized/wysiwyg/b.png.avif") type("image/avif"),'
+                . 'url("/media/optimized/wysiwyg/b.png.webp") type("image/webp"),url("/media/wysiwyg/b.png"))'
+                . ' !important}</style><img src="/static/x.png">'
+            ),
+            $out
+        );
+        $this->assertSame($out, $this->rewriter($both)->rewrite($out), 'a second pass changes nothing');
+    }
+
+    public function testABackgroundThatIsNotOnePlainMediaPictureWithACopyStaysAsItIs(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $this->sandbox->media('wysiwyg/none.jpg', 'an original', 1000);
+        $on = $this->rewriter([Settings::XML_PATH_BACKGROUNDS => true]);
+        $stay = [
+            '.a{background-image:url(/media/wysiwyg/none.jpg)}',
+            '.a{background-image:url(/media/wysiwyg/a.jpg),url(/media/wysiwyg/a.jpg)}',
+            '.a{background-image:linear-gradient(red,blue),url(/media/wysiwyg/a.jpg)}',
+            '.a{background:rgb(0,0,0) url(/media/wysiwyg/a.jpg)}',
+            '.a{background-image:url(/media/wysiwyg/a.jpg?v=2)}',
+            '.a{background-image:url(https://other.example/media/wysiwyg/a.jpg)}',
+            '.a{background-image:url("data:image/svg+xml;base64,AAAA")}',
+            '.a{list-style-image:url(/media/wysiwyg/a.jpg)}',
+            '.a{-webkit-background:url(/media/wysiwyg/a.jpg)}',
+            '.a{background-image:url(/media/wysiwyg/a.jpg) /* no end',
+        ];
+        foreach ($stay as $css) {
+            $page = $this->page('<style>' . $css . '</style><img src="/static/x.png">');
+            $this->assertSame($page, $on->rewrite($page), $css);
+        }
+        $elsewhere = [
+            '<style type="text/x-template">.a{background-image:url(/media/wysiwyg/a.jpg)}</style>',
+            '<script>var s = "<style>.a{background-image:url(/media/wysiwyg/a.jpg)}</style>";</script>',
+            '<template><style>.a{background-image:url(/media/wysiwyg/a.jpg)}</style></template>',
+            '<!-- <style>.a{background-image:url(/media/wysiwyg/a.jpg)}</style> -->',
+            '<div style="background-image:url(/media/wysiwyg/a.jpg)"></div>',
+            '<link rel="preload" as="image" type="image/jpeg" href="/media/wysiwyg/a.jpg">'
+                . '<style>.a{background-image:url(/media/wysiwyg/a.jpg)}</style>',
+            '<style>.a{background-image:url(/media/wysiwyg/a.jpg)}',
+        ];
+        foreach ($elsewhere as $body) {
+            $page = $this->page($body . '<img src="/static/x.png">');
+            $this->assertSame($page, $on->rewrite($page), $body);
+        }
+    }
+
+    public function testAPictureBehindAChangedStyleElementIsStillWrapped(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $on = $this->rewriter([Settings::XML_PATH_BACKGROUNDS => true]);
+        $page = $this->page(
+            '<img src="/media/wysiwyg/a.jpg"><style media="screen">.a{background-image:url(/media/wysiwyg/a.jpg)}'
+            . '</style><img src="/media/wysiwyg/a.jpg">'
+        );
+        $img = '<picture data-rustprism>' . self::WEBP_A . '<img src="/media/wysiwyg/a.jpg"></picture>';
+
+        $this->assertSame(
+            $this->page(
+                $img . '<style media="screen">.a{background-image:url(/media/wysiwyg/a.jpg);background-image:'
+                . 'image-set(url("/media/optimized/wysiwyg/a.jpg.webp") type("image/webp"),'
+                . 'url("/media/wysiwyg/a.jpg"))}</style>' . $img
+            ),
+            $on->rewrite($page)
         );
     }
 }

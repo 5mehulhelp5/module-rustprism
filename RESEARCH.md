@@ -37,6 +37,7 @@ resize").
 | Smaller copies made in a background job, in a folder of their own | WebP 31 % and AVIF 21 % of the original bytes on a sample catalog; 24 % (WebP) on the real shop | **Yes**, the core of the module |
 | Offer the copies with `<picture>` and keep the original as the fallback | One cached page serves every browser; nothing to configure in the web server | **Yes** |
 | Lazy loading and priority for the main picture, by position in the page | Works; no measurable change of the Lighthouse score on the real shop | **Yes** since 0.3.0, two settings, off by default |
+| Copies for background pictures named in a `<style>` element of the page | Works: a second declaration with `image-set()` and `type()`; a browser without it keeps the original | **Yes** since 0.4.2, one setting, off by default |
 | Choose the format in the web server from the `Accept` header | Needs web server and cache changes on every installation, and a cache that varies by header | No |
 | An image service in front of the web server | Same objection, plus a new service to run | No, designed only |
 | Write the copy next to its original (`a.jpg.avif`) | Mixes the module's files into folders Magento and other modules own and empty | No: one folder of its own |
@@ -206,6 +207,25 @@ Pages offer the formats that are set, when their copies exist. A format that is 
 on disk and is not offered.
 
 ### How pictures load
+
+**Background pictures (0.4.2, setting `rustprism/output/backgrounds`).** A page can name a picture
+as a background in a `<style>` element (content written in the admin often does, for a banner at the
+top of a page). Such a picture is no `<img>`, so it kept loading as the original although its copy
+existed. With the setting on, a declaration `background-image: url(…)` or `background: … url(…) …`
+that names one media picture with a good copy stays as it is and gets a second declaration right
+behind it:
+
+```css
+.hero { background-image: url('/media/wysiwyg/hero.jpg');background-image:image-set(url("/media/optimized/wysiwyg/hero.jpg.webp") type("image/webp"),url("/media/wysiwyg/hero.jpg")) }
+```
+
+A browser that knows `image-set()` with `type()` takes the first copy it can show; any other browser
+drops the second declaration as invalid and loads the original as before. Either way one file is
+loaded. `!important` is carried over. Left alone: a declaration with more than one picture or with a
+function next to it (a gradient, a colour function, a second layer), a URL with a query string or
+of another host, a picture named by an image preload that stays as it is, a `<style>` with a type
+other than CSS or inside a script, template or comment. Not read at all: `style` attributes, style
+sheets in files, and backgrounds that a script sets from data attributes.
 
 The last two settings change the `<img>` tags themselves. They need no copies and work with media on
 any storage. Pictures are counted in page order from the first `<main>` start tag, or from the start
