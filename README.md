@@ -129,4 +129,4 @@ Tests: `cd dev/tests/unit && ../../../vendor/bin/phpunit -c phpunit.xml.dist ../
 from a Magento project that has the module in `app/code/Storeframe/Rustprism`. They need no
 database and no program.
 
-Created and architected by **Laurentius Judhianto** at [StoreFrame](https://www.storeframe.io).
+Architected by **Laurentius Judhianto** at [StoreFrame](https://www.storeframe.io).
