@@ -20,7 +20,7 @@ class BinaryConvertTest extends TestCase
     protected function setUp(): void
     {
         $this->sandbox = new Sandbox();
-        mkdir($this->sandbox->root . '/media/rustprism');
+        mkdir($this->sandbox->root . '/media/optimized');
     }
 
     protected function tearDown(): void
@@ -38,7 +38,7 @@ class BinaryConvertTest extends TestCase
         foreach ($names as $name) {
             $jobs[] = [
                 'source' => $this->sandbox->media('catalog/product/' . $name),
-                'target' => $this->sandbox->root . '/media/rustprism/' . $name . '.webp',
+                'target' => $this->sandbox->root . '/media/optimized/' . $name . '.webp',
                 'format' => 'webp',
                 'quality' => 80,
             ];

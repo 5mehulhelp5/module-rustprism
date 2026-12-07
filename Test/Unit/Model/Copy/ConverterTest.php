@@ -62,9 +62,9 @@ class ConverterTest extends TestCase
 
         $root = $this->kit->sandbox->root . '/media/';
         $this->assertSame(['jobs' => [
-            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'rustprism/wysiwyg/a.jpg.webp',
+            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'optimized/wysiwyg/a.jpg.webp',
                 'format' => 'webp', 'quality' => 80, 'min_saving_percent' => 10],
-            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'rustprism/wysiwyg/a.jpg.avif',
+            ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'optimized/wysiwyg/a.jpg.avif',
                 'format' => 'avif', 'quality' => 65, 'min_saving_percent' => 10],
         ]], $this->kit->sandbox->lastInput());
         $this->assertSame(
@@ -237,7 +237,7 @@ class ConverterTest extends TestCase
     public function testACopyFolderThatCannotBeMadeFailsThatPictureOnly(): void
     {
         $jobs = $this->jobs('blocked/a.jpg', 'wysiwyg/b.jpg');
-        $this->kit->sandbox->media('rustprism/blocked', 'a file where the folder should be');
+        $this->kit->sandbox->media('optimized/blocked', 'a file where the folder should be');
 
         $counts = $this->kit->converter()->convert($jobs);
 

@@ -347,6 +347,45 @@ class RunTest extends TestCase
         $this->assertSame('none', $this->kit->state($picture), 'the stand-in wrote nothing, and neither did the run');
     }
 
+    public function testAFolderOfThatNameThatSomethingElseMadeIsNotUsedAndNotCleared(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+        $foreign = $this->kit->writeCopy('wysiwyg/gone.jpg');
+        unlink($this->kit->sandbox->root . '/media/optimized/.rustprism');
+
+        $result = $this->kit->run()->execute();
+
+        $this->assertSame('not_ready', $result['status']);
+        $this->assertStringContainsString('not this module', $result['reason']);
+        $this->assertFileExists($foreign);
+        $this->assertSame('none', $this->kit->state('wysiwyg/a.jpg'));
+    }
+
+    public function testTheFirstRunMarksTheFolderAsItsOwn(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+
+        $result = $this->kit->run()->execute();
+
+        $this->assertSame('ok', $result['status']);
+        $this->assertFileExists($this->kit->sandbox->root . '/media/optimized/.rustprism');
+        $this->assertSame('copy', $this->kit->state('wysiwyg/a.jpg'));
+    }
+
+    public function testAFolderUnderTheFormerNameIsTakenOverWithItsCopies(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+        $this->kit->sandbox->media('rustprism/wysiwyg/a.jpg.webp', 'made before', Kit::MTIME);
+
+        $result = $this->kit->run()->execute();
+
+        $this->assertSame('ok', $result['status'], json_encode($result));
+        $this->assertSame(0, $result['done']);
+        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism');
+        $this->assertSame('made before', file_get_contents($this->kit->copy('wysiwyg/a.jpg')));
+        $this->assertFileExists($this->kit->sandbox->root . '/media/optimized/.rustprism');
+    }
+
     public function testTheLastRunIsWrittenDownAndProgressIsReported(): void
     {
         $this->pictures(9);

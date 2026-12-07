@@ -15,7 +15,7 @@ use Magento\Store\Model\StoreManagerInterface;
  * From a picture's URL to its path under the media directory, its file, and the path, URL and state of
  * a copy.
  *
- * A copy of `<path>` in a format lives at `rustprism/<path>.<format>` under the media directory: one
+ * A copy of `<path>` in a format lives at `optimized/<path>.<format>` under the media directory: one
  * folder for every copy, nothing next to originals, and the original's full name in the copy's, so
  * `a.jpg` and `a.png` have copies of their own.
  *

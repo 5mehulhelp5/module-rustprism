@@ -121,7 +121,7 @@ class Kit
      */
     public function copy(string $path, string $format = 'webp'): string
     {
-        return $this->sandbox->root . '/media/rustprism/' . $path . '.' . $format;
+        return $this->sandbox->root . '/media/optimized/' . $path . '.' . $format;
     }
 
     /**
@@ -139,7 +139,7 @@ class Kit
         string $content = 'copy',
         int $mtime = self::MTIME
     ): string {
-        return $this->sandbox->media('rustprism/' . $path . '.' . $format, $content, $mtime);
+        return $this->sandbox->media('optimized/' . $path . '.' . $format, $content, $mtime);
     }
 
     /**

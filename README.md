@@ -11,7 +11,7 @@ and its own templates mark every product picture to load late, also the first on
 ## What the module does
 
 1. **Makes smaller copies.** A background job writes a WebP or AVIF copy of every JPEG and PNG
-   under `pub/media` into a folder of its own (`pub/media/rustprism`). A small Rust program does the
+   under `pub/media` into a folder of its own (`pub/media/optimized`). A small Rust program does the
    pixel work. Originals are never changed.
 2. **Offers the copies in storefront pages.** A picture that has a copy is wrapped in a `<picture>`
    element. The original stays the fallback, so a browser that cannot show the copy shows the
@@ -66,8 +66,11 @@ bin/magento cache:clean config full_page
 Look at the storefront after step 2: a category, a product, a content page, and a product whose
 picture changes with an option.
 
+Updating from 0.3.0 or older: the copies move from `pub/media/rustprism` to `pub/media/optimized`
+by themselves with the next run. Clean the page cache afterwards.
+
 To switch off, set the setting back to 0 and clean the same caches. The copies can stay, or the
-folder `pub/media/rustprism` can be deleted as a whole (clean the page cache afterwards).
+folder `pub/media/optimized` can be deleted as a whole (clean the page cache afterwards).
 
 ## Settings
 

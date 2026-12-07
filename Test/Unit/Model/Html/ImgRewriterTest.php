@@ -16,7 +16,7 @@ use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
  */
 class ImgRewriterTest extends TestCase
 {
-    private const WEBP_A = '<source type="image/webp" srcset="/media/rustprism/wysiwyg/a.jpg.webp">';
+    private const WEBP_A = '<source type="image/webp" srcset="/media/optimized/wysiwyg/a.jpg.webp">';
 
     /**
      * @var Sandbox
@@ -59,7 +59,7 @@ class ImgRewriterTest extends TestCase
     {
         foreach ($paths as $path) {
             $this->sandbox->media($path, 'an original', 1000);
-            $this->sandbox->media('rustprism/' . $path . '.' . $format, 'copy', 1000);
+            $this->sandbox->media('optimized/' . $path . '.' . $format, 'copy', 1000);
         }
     }
 
@@ -95,9 +95,9 @@ class ImgRewriterTest extends TestCase
 
         $this->assertSame(
             $this->page(
-                '<picture data-rustprism><source type="image/avif" srcset="/media/rustprism/wysiwyg/a.jpg.avif">' . self::WEBP_A . $a . '</picture>'
-                . '<picture data-rustprism><source type="image/webp" srcset="/media/rustprism/wysiwyg/b.jpg.webp">' . $b . '</picture>'
-                . '<picture data-rustprism><source type="image/avif" srcset="/media/rustprism/wysiwyg/c.jpg.avif">' . $c . '</picture>'
+                '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif">' . self::WEBP_A . $a . '</picture>'
+                . '<picture data-rustprism><source type="image/webp" srcset="/media/optimized/wysiwyg/b.jpg.webp">' . $b . '</picture>'
+                . '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/wysiwyg/c.jpg.avif">' . $c . '</picture>'
             ),
             $this->rewriter($settings)->rewrite($this->page($a . $b . $c))
         );
@@ -116,10 +116,10 @@ class ImgRewriterTest extends TestCase
     {
         $this->sandbox->media('wysiwyg/none.jpg', 'an original', 1000);
         $this->sandbox->media('wysiwyg/marker.jpg', 'an original', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/marker.jpg.webp', '', 1000);
+        $this->sandbox->media('optimized/wysiwyg/marker.jpg.webp', '', 1000);
         $this->sandbox->media('wysiwyg/replaced.jpg', 'a newer original', 2000);
-        $this->sandbox->media('rustprism/wysiwyg/replaced.jpg.webp', 'copy', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/gone.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('optimized/wysiwyg/replaced.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('optimized/wysiwyg/gone.jpg.webp', 'copy', 1000);
         $page = $this->page('<img src="/media/wysiwyg/none.jpg"><img src="/media/wysiwyg/marker.jpg">'
             . '<img src="/media/wysiwyg/replaced.jpg"><img src="/media/wysiwyg/gone.jpg"><img src="/media/wysiwyg/unknown.jpg">');
         $rewriter = $this->rewriter();
@@ -163,9 +163,9 @@ class ImgRewriterTest extends TestCase
             . '<img src=" /media/wysiwyg/my%20banner.jpg ">'
         ));
 
-        $this->assertStringContainsString('srcset="https://shop.test/media/rustprism/wysiwyg/a.jpg.webp"', $out);
-        $this->assertStringContainsString('srcset="//shop.test/media/rustprism/wysiwyg/a.jpg.webp"', $out);
-        $this->assertStringContainsString('srcset="/media/rustprism/wysiwyg/my%20banner.jpg.webp"', $out);
+        $this->assertStringContainsString('srcset="https://shop.test/media/optimized/wysiwyg/a.jpg.webp"', $out);
+        $this->assertStringContainsString('srcset="//shop.test/media/optimized/wysiwyg/a.jpg.webp"', $out);
+        $this->assertStringContainsString('srcset="/media/optimized/wysiwyg/my%20banner.jpg.webp"', $out);
     }
 
     public function testAnExistingSrcsetIsMirroredWithItsDescriptorsAndSizesWhenEveryCandidateHasACopy(): void
@@ -175,14 +175,14 @@ class ImgRewriterTest extends TestCase
             . ' sizes="(max-width: 600px) 100vw, 600px">';
 
         $this->assertSame(
-            $this->page('<picture data-rustprism><source type="image/webp" srcset="/media/rustprism/wysiwyg/a-600.jpg.webp 600w, '
-                . '/media/rustprism/wysiwyg/a-1200.jpg.webp 1200w" sizes="(max-width: 600px) 100vw, 600px">' . $img . '</picture>'),
+            $this->page('<picture data-rustprism><source type="image/webp" srcset="/media/optimized/wysiwyg/a-600.jpg.webp 600w, '
+                . '/media/optimized/wysiwyg/a-1200.jpg.webp 1200w" sizes="(max-width: 600px) 100vw, 600px">' . $img . '</picture>'),
             $this->rewriter()->rewrite($this->page($img))
         );
 
         $density = '<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a.jpg, /media/wysiwyg/a-1200.jpg 2x">';
         $this->assertStringContainsString(
-            '<source type="image/webp" srcset="/media/rustprism/wysiwyg/a.jpg.webp, /media/rustprism/wysiwyg/a-1200.jpg.webp 2x">',
+            '<source type="image/webp" srcset="/media/optimized/wysiwyg/a.jpg.webp, /media/optimized/wysiwyg/a-1200.jpg.webp 2x">',
             $this->rewriter()->rewrite($this->page($density))
         );
     }
@@ -259,7 +259,7 @@ class ImgRewriterTest extends TestCase
             '<div data-gallery-role="gallery-placeholder"><img src="/media/wysiwyg/a.jpg"></div>' => 'in-container',
             '<section data-gallery-role><p><img src="/media/wysiwyg/a.jpg"></p></section>' => 'in-container',
             '<p data-rustprism-skip><img src="/media/wysiwyg/a.jpg"></p>' => 'in-container',
-            '<img src="/media/rustprism/wysiwyg/a.jpg">' => 'not-a-media-picture',
+            '<img src="/media/optimized/wysiwyg/a.jpg">' => 'not-a-media-picture',
             '<img src="/media/wysiwyg/a.gif">' => 'not-a-media-picture',
             '<img src="{{media url=wysiwyg/a.jpg}}">' => 'not-a-media-picture',
             '<img src="/media/wysiwyg/a.jpg&amp;x">' => 'not-a-media-picture',
@@ -322,8 +322,8 @@ class ImgRewriterTest extends TestCase
                 continue;
             }
             $source = match ($alt) {
-                'T25', 'T34' => '<source type="image/webp" srcset="/media/rustprism/wysiwyg/c.png.webp">',
-                'T29' => '<source type="image/webp" srcset="/media/rustprism/wysiwyg/a.jpg.webp 100w" sizes="100px">',
+                'T25', 'T34' => '<source type="image/webp" srcset="/media/optimized/wysiwyg/c.png.webp">',
+                'T29' => '<source type="image/webp" srcset="/media/optimized/wysiwyg/a.jpg.webp 100w" sizes="100px">',
                 default => self::WEBP_A,
             };
             $expected .= substr($html, $from, $tag['start'] - $from) . '<picture data-rustprism>' . $source
@@ -334,8 +334,8 @@ class ImgRewriterTest extends TestCase
         $this->assertSame($expected, $out);
         $this->assertSame(
             strlen($html) + 22 * strlen('<picture data-rustprism></picture>') + 19 * strlen(self::WEBP_A)
-            + 2 * strlen('<source type="image/webp" srcset="/media/rustprism/wysiwyg/c.png.webp">')
-            + strlen('<source type="image/webp" srcset="/media/rustprism/wysiwyg/a.jpg.webp 100w" sizes="100px">'),
+            + 2 * strlen('<source type="image/webp" srcset="/media/optimized/wysiwyg/c.png.webp">')
+            + strlen('<source type="image/webp" srcset="/media/optimized/wysiwyg/a.jpg.webp 100w" sizes="100px">'),
             strlen($out)
         );
     }
@@ -370,7 +370,7 @@ class ImgRewriterTest extends TestCase
         $start = microtime(true);
         $out = $rewriter->rewrite($page);
 
-        $this->assertSame(2000, substr_count($out, '<picture data-rustprism><source type="image/webp" srcset="https://shop.test/media/rustprism/'));
+        $this->assertSame(2000, substr_count($out, '<picture data-rustprism><source type="image/webp" srcset="https://shop.test/media/optimized/'));
         $this->assertLessThan(2.0, microtime(true) - $start);
     }
 

@@ -69,7 +69,7 @@ class WalkerTest extends TestCase
     public function testTheCopyFolderAndTheFoldersThatGetNoCopiesAreNotEntered(): void
     {
         $this->kit->picture('wysiwyg/x.jpg');
-        foreach (['rustprism/wysiwyg/x.jpg', 'tmp/catalog/product/x.jpg', 'catalog/tmp/category/x.jpg',
+        foreach (['optimized/wysiwyg/x.jpg', 'tmp/catalog/product/x.jpg', 'catalog/tmp/category/x.jpg',
             'captcha/base/x.png', 'import/x.jpg', 'importexport/x.jpg', 'customer/a/x.jpg',
             'customer_address/a/x.jpg', 'custom_options/quote/x.jpg', 'downloadable/x.jpg'] as $excluded) {
             $this->kit->picture($excluded);
@@ -150,7 +150,7 @@ class WalkerTest extends TestCase
         $this->assertSame([], $this->walk('missing'));
         $this->assertSame([], $this->walk('wysiwyg/readme.txt'));
         $this->assertSame([], $this->walk('../media/wysiwyg'));
-        $this->assertSame([], $this->walk('rustprism'));
+        $this->assertSame([], $this->walk('optimized'));
         $this->assertSame([], $this->walk('customer'));
     }
 
@@ -175,16 +175,16 @@ class WalkerTest extends TestCase
         $kept = [
             $this->kit->writeCopy('wysiwyg/kept.jpg'),
             $this->kit->writeCopy('wysiwyg/kept.jpg', 'avif', ''),
-            $this->kit->sandbox->media('rustprism/wysiwyg/notes.txt', 'of somebody else'),
-            $this->kit->sandbox->media('rustprism/wysiwyg/.kept.jpg.webp.77-0.tmp', 'being written', $now - 60),
+            $this->kit->sandbox->media('optimized/wysiwyg/notes.txt', 'of somebody else'),
+            $this->kit->sandbox->media('optimized/wysiwyg/.kept.jpg.webp.77-0.tmp', 'being written', $now - 60),
         ];
         $gone = [
             $this->kit->writeCopy('wysiwyg/gone.jpg'),
             $this->kit->writeCopy('wysiwyg/gone.jpg', 'avif', ''),
             $this->kit->writeCopy('catalog/product/a/b/gone.png'),
-            $this->kit->sandbox->media('rustprism/wysiwyg/.old.jpg.webp.77-3.tmp', 'left behind', $now - 7200),
+            $this->kit->sandbox->media('optimized/wysiwyg/.old.jpg.webp.77-3.tmp', 'left behind', $now - 7200),
         ];
-        mkdir($this->kit->sandbox->root . '/media/rustprism/empty/deeper', 0777, true);
+        mkdir($this->kit->sandbox->root . '/media/optimized/empty/deeper', 0777, true);
 
         $this->assertSame(4, $this->kit->walker->clean());
 
@@ -195,10 +195,10 @@ class WalkerTest extends TestCase
             $this->assertFileDoesNotExist($file);
         }
         $this->assertDirectoryDoesNotExist(
-            $this->kit->sandbox->root . '/media/rustprism/catalog',
+            $this->kit->sandbox->root . '/media/optimized/catalog',
             'emptied folders go'
         );
-        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism/empty');
+        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/optimized/empty');
         $this->assertFileExists($this->kit->sandbox->root . '/media/wysiwyg/kept.jpg', 'no original is touched');
         $this->assertSame(0, $this->kit->walker->clean(), 'a second pass finds nothing');
     }
@@ -233,7 +233,7 @@ class WalkerTest extends TestCase
 
         $this->assertSame(60, $this->kit->walker->clean());
 
-        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/rustprism/gone');
+        $this->assertDirectoryDoesNotExist($this->kit->sandbox->root . '/media/optimized/gone');
         $this->assertFileExists($this->kit->copy('wysiwyg/kept.jpg'));
     }
 

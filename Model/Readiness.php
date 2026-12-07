@@ -10,6 +10,7 @@ use Magento\Framework\Filesystem\Driver\File;
 use Magento\Framework\Filesystem\Driver\Http;
 use Magento\Framework\Filesystem\Driver\Zlib;
 use Magento\Framework\Filesystem\DriverInterface;
+use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
  * What the module needs from the shop it runs in: media files that are plain files on the local file
@@ -19,6 +20,12 @@ class Readiness
 {
     /** Where the shop keeps its media files: 0 for the file system, 1 for the database. */
     private const XML_PATH_MEDIA_STORAGE = 'system/media_storage_configuration/media_storage';
+
+    /** An empty file in the copy folder that says the folder is this module's. */
+    public const OWNER_FILE = '.rustprism';
+
+    /** The name the copy folder had before; such a folder is renamed once. */
+    private const FORMER_FOLDER = 'rustprism';
 
     /**
      * What every driver of a remote storage is. Named as text: the module that declares it need not
@@ -64,6 +71,51 @@ class Readiness
             return 'the media directory is not on the local file system (driver ' . get_class($driver) . ')';
         }
         return null;
+    }
+
+    /**
+     * Null when the copy folder is absent, empty or this module's; otherwise why it is not used.
+     *
+     * The folder has a plain name, so something else may have made one of that name. A run removes
+     * copies whose original is gone, which must never happen to files of somebody else.
+     *
+     * @return string|null
+     */
+    public function folderProblem(): ?string
+    {
+        $folder = Settings::COPY_FOLDER;
+        try {
+            $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+            if (!$media->isExist($folder) || $media->isExist($folder . '/' . self::OWNER_FILE)
+                || $media->read($folder) === []) {
+                return null;
+            }
+        } catch (\Throwable $e) {
+            return 'the folder of the copies cannot be read: ' . $e->getMessage();
+        }
+        return 'the folder ' . $folder . ' in the media directory holds files that are not this module\'s';
+    }
+
+    /**
+     * Marks the copy folder as this module's; a folder under the former name is taken over first.
+     *
+     * @return void
+     * @throws \Magento\Framework\Exception\FileSystemException
+     */
+    public function prepareFolder(): void
+    {
+        $folder = Settings::COPY_FOLDER;
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+        if ($media->isExist($folder . '/' . self::OWNER_FILE)) {
+            return;
+        }
+        if (!$media->isExist($folder) && $media->isDirectory(self::FORMER_FOLDER)) {
+            $media->getDriver()->rename(
+                $media->getAbsolutePath(self::FORMER_FOLDER),
+                $media->getAbsolutePath($folder)
+            );
+        }
+        $media->writeFile($folder . '/' . self::OWNER_FILE, '');
     }
 
     /**

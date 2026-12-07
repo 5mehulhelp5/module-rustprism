@@ -76,7 +76,8 @@ class Run
         if ($this->settings->formats() === []) {
             return 'no format is chosen';
         }
-        return $this->readiness->storageProblem() ?? $this->readiness->binaryProblem();
+        return $this->readiness->storageProblem() ?? $this->readiness->folderProblem()
+            ?? $this->readiness->binaryProblem();
     }
 
     /**
@@ -106,6 +107,12 @@ class Run
             return ['status' => 'locked', 'reason' => 'another run is at work'];
         }
         try {
+            try {
+                $this->readiness->prepareFolder();
+            } catch (\Throwable $e) {
+                return ['status' => 'not_ready', 'reason' => 'the folder of the copies cannot be made: '
+                    . $e->getMessage()];
+            }
             $formats ??= $this->settings->formats();
             $result = $this->work($budget, $formats, $path, $progress);
             $this->varFile->write(self::LAST_RUN_FILE, $result + ['time' => gmdate('c', (int) $this->clock->now()),

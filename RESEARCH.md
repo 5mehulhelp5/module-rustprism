@@ -40,6 +40,7 @@ resize").
 | Choose the format in the web server from the `Accept` header | Needs web server and cache changes on every installation, and a cache that varies by header | No |
 | An image service in front of the web server | Same objection, plus a new service to run | No, designed only |
 | Write the copy next to its original (`a.jpg.avif`) | Mixes the module's files into folders Magento and other modules own and empty | No: one folder of its own |
+| Name the copy folder after the module (`media/rustprism`) | Works, but puts a module's name into every picture address | No since 0.4.0: `media/optimized`, with an owner file against collisions |
 | A database table that records every copy | Built first, then removed: the files already say everything | No: the files are the truth |
 | Make a missing copy while the visitor waits | A slow request, and work in the request path that can fail | No: the background job only |
 | AVIF for every resized size at resize time | 43.7 s for 960 files on eight cores | No: too slow for the request path |
@@ -65,10 +66,18 @@ five settings; no database table, no observer, no preference.
 | `Model/Binary.php`, `Model/Readiness.php` | finds the binary, checks it, runs it without a shell; any problem means the module does nothing |
 | `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
 
-**Where copies live.** The copy of `pub/media/<path>` in a format is `pub/media/rustprism/<path>.<format>`,
-for example `pub/media/rustprism/catalog/product/a/b/ab.jpg.webp`. Nothing is written next to an
+**Where copies live.** The copy of `pub/media/<path>` in a format is `pub/media/optimized/<path>.<format>`,
+for example `pub/media/optimized/catalog/product/a/b/ab.jpg.webp`. Nothing is written next to an
 original, no original is ever changed, and the web server needs no change: the copies are plain media
 files.
+
+**Whose folder it is.** The folder has a plain name, so that picture addresses say what the files
+are and not which module made them. Something else could have made a folder of that name. The first
+run therefore puts an empty file `.rustprism` into the folder, and a folder that holds files but not
+that one is never written to or cleared: `rustprism:status` says so and no copies are made. Up to
+0.3.0 the folder was `pub/media/rustprism`; the first run after an update renames it, so no copy is
+made twice. Pages in the page cache name the old addresses until they are rendered again (the
+originals are shown meanwhile): clean the page cache after such an update.
 
 **The files are all there is to know.** There is no list of copies anywhere else.
 
@@ -133,7 +142,7 @@ While page output is on for a store, a full storefront HTML page is rewritten af
 before the page cache keeps it. An `<img>` whose picture has a good copy becomes
 
 ```html
-<picture data-rustprism><source type="image/webp" srcset="…/media/rustprism/wysiwyg/a.jpg.webp"><img src="…/media/wysiwyg/a.jpg" alt="…"></picture>
+<picture data-rustprism><source type="image/webp" srcset="…/media/optimized/wysiwyg/a.jpg.webp"><img src="…/media/wysiwyg/a.jpg" alt="…"></picture>
 ```
 
 with one `<source>` per format that has a copy, AVIF before WebP, and the `<img>` byte for byte as it
@@ -275,7 +284,7 @@ why, the cron job logs one warning per run, and pages go on offering the copies 
 
 Pages rendered before a copy was written show the original until they are rendered again; the module
 never cleans the page cache. To switch off, set `rustprism/output/enabled` to 0 and clean the config
-and page caches: pages are as before. The copies can stay, or `pub/media/rustprism` can be deleted
+and page caches: pages are as before. The copies can stay, or `pub/media/optimized` can be deleted
 as a whole: pages rendered afterwards name no copy that is not there, and the background job makes
 the copies again while making copies is on. A page the page cache kept from before the deletion names
 copies that are gone; the script above shows the originals, at the price of a failed request per
@@ -292,7 +301,7 @@ Clean the page cache after deleting the folder.
 - Media in the database or on remote storage: no copies are made and pages are not rewritten.
 - Access rules that exist only in the web server's configuration: a folder that is protected by a
   rule of the server (an nginx `location`, for example) and not by a `.htaccess` file gets copies
-  under `pub/media/rustprism/`, and the rule does not cover them there. Give the same path under the
+  under `pub/media/optimized/`, and the rule does not cover them there. Give the same path under the
   copy folder the same rule.
 - A cache in front of Magento that keeps a page longer than Magento's own page cache does can keep a
   page that names a copy that was removed meanwhile; the original is then shown by the script.
@@ -496,7 +505,7 @@ product page the full-size copies (251 KB) were lighter than what was served wit
 | Priority rule and font preloads | The first rule gave no priority on a page that named `fetchpriority` anywhere; a theme that preloads fonts with it switched the rule off | Only a picture's own `fetchpriority` or an image preload counts |
 | WebKit in the test | Fetched each lazy copy twice | Open: not seen in other engines, real Safari not checked |
 | A theme rule that targets a picture as a direct child | Loses its match when the picture is wrapped | Open: opt out with `data-rustprism-skip` |
-| A folder protected only by a web server rule | Its copies under `media/rustprism/` are not protected by that rule | Documented: mirror the rule |
+| A folder protected only by a web server rule | Its copies under `media/optimized/` are not protected by that rule | Documented: mirror the rule |
 
 After the stricter checks of 0.2.1, the old and the new program were run over the same 1,500
 pictures of the real shop: every picture got the same outcome.

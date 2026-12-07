@@ -87,7 +87,7 @@ class RealConvertTest extends TestCase
         $this->assertSame('copy', $states['catalog/product/p/h/photo.jpg webp']);
         $this->assertSame('marker', $this->kit->state('wysiwyg/text.jpg', 'webp'));
         $this->assertSame('marker', $this->kit->state('wysiwyg/empty.png', 'avif'));
-        $this->assertSame([], glob($this->kit->sandbox->root . '/media/rustprism/*/.*.tmp'));
+        $this->assertSame([], glob($this->kit->sandbox->root . '/media/optimized/*/.*.tmp'));
 
         $again = $run->execute();
         $this->assertSame([4, 0, 0], [$again['seen'], $again['done'], $again['skipped']]);

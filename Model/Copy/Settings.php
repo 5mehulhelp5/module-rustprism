@@ -33,7 +33,7 @@ class Settings
     public const MIN_SAVING_PERCENT = 10;
 
     /** The folder under the media directory that holds every copy and nothing else. */
-    public const COPY_FOLDER = 'rustprism';
+    public const COPY_FOLDER = 'optimized';
 
     /** Seconds one run of the background job may work. */
     public const BUDGET = 240.0;

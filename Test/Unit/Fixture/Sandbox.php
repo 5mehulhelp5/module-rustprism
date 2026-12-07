@@ -121,6 +121,10 @@ class Sandbox
         if (!is_dir(dirname($file))) {
             mkdir(dirname($file), 0777, true);
         }
+        if (str_starts_with($path, 'optimized/')) {
+            // the copy folder is the module's own in these tests, as after its first run
+            touch($this->root . '/media/optimized/.rustprism');
+        }
         file_put_contents($file, $content);
         if ($mtime !== null) {
             touch($file, $mtime);

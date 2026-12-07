@@ -40,23 +40,23 @@ class LocatorTest extends TestCase
      */
     public static function urls(): array
     {
-        $copy = 'https://shop.test/media/rustprism/catalog/product/a/b/ab.jpg.webp';
+        $copy = 'https://shop.test/media/optimized/catalog/product/a/b/ab.jpg.webp';
         return [
             'absolute' => ['https://shop.test/media/catalog/product/a/b/ab.jpg', 'catalog/product/a/b/ab.jpg', $copy],
             'host in capitals' => ['HTTPS://Shop.Test/media/catalog/product/a/b/ab.jpg', 'catalog/product/a/b/ab.jpg',
-                'HTTPS://Shop.Test/media/rustprism/catalog/product/a/b/ab.jpg.webp'],
+                'HTTPS://Shop.Test/media/optimized/catalog/product/a/b/ab.jpg.webp'],
             'protocol-relative' => ['//shop.test/media/catalog/product/a/b/ab.jpg', 'catalog/product/a/b/ab.jpg',
-                '//shop.test/media/rustprism/catalog/product/a/b/ab.jpg.webp'],
+                '//shop.test/media/optimized/catalog/product/a/b/ab.jpg.webp'],
             'root-relative' => ['/media/catalog/product/a/b/ab.jpg', 'catalog/product/a/b/ab.jpg',
-                '/media/rustprism/catalog/product/a/b/ab.jpg.webp'],
-            'surrounding spaces' => ["  /media/wysiwyg/x.png\n", 'wysiwyg/x.png', '/media/rustprism/wysiwyg/x.png.webp'],
+                '/media/optimized/catalog/product/a/b/ab.jpg.webp'],
+            'surrounding spaces' => ["  /media/wysiwyg/x.png\n", 'wysiwyg/x.png', '/media/optimized/wysiwyg/x.png.webp'],
             'resized picture' => ['/media/catalog/product/cache/0f3c/a/b/ab.jpeg', 'catalog/product/cache/0f3c/a/b/ab.jpeg',
-                '/media/rustprism/catalog/product/cache/0f3c/a/b/ab.jpeg.webp'],
-            'extension in capitals' => ['/media/wysiwyg/X.JPG', 'wysiwyg/X.JPG', '/media/rustprism/wysiwyg/X.JPG.webp'],
+                '/media/optimized/catalog/product/cache/0f3c/a/b/ab.jpeg.webp'],
+            'extension in capitals' => ['/media/wysiwyg/X.JPG', 'wysiwyg/X.JPG', '/media/optimized/wysiwyg/X.JPG.webp'],
             'encoded space' => ['/media/wysiwyg/my%20banner.jpg', 'wysiwyg/my banner.jpg',
-                '/media/rustprism/wysiwyg/my%20banner.jpg.webp'],
-            'encoded letters' => ['/media/wysiwyg/caf%C3%A9.jpg', "wysiwyg/caf\u{e9}.jpg", '/media/rustprism/wysiwyg/caf%C3%A9.jpg.webp'],
-            'plus is a plus' => ['/media/wysiwyg/a+b.jpg', 'wysiwyg/a+b.jpg', '/media/rustprism/wysiwyg/a+b.jpg.webp'],
+                '/media/optimized/wysiwyg/my%20banner.jpg.webp'],
+            'encoded letters' => ['/media/wysiwyg/caf%C3%A9.jpg', "wysiwyg/caf\u{e9}.jpg", '/media/optimized/wysiwyg/caf%C3%A9.jpg.webp'],
+            'plus is a plus' => ['/media/wysiwyg/a+b.jpg', 'wysiwyg/a+b.jpg', '/media/optimized/wysiwyg/a+b.jpg.webp'],
 
             'empty' => ['', null, null],
             'query string' => ['/media/wysiwyg/x.jpg?v=2', null, null],
@@ -86,9 +86,9 @@ class LocatorTest extends TestCase
             'quote' => ['/media/wysiwyg/x".jpg', null, null],
             'the media folder itself' => ['/media/', null, null],
             'any media folder' => ['/media/logo/stores/1/logo.png', 'logo/stores/1/logo.png',
-                '/media/rustprism/logo/stores/1/logo.png.webp'],
+                '/media/optimized/logo/stores/1/logo.png.webp'],
             'a folder that is not public' => ['/media/customer/a/x.jpg', null, null],
-            'the copy folder' => ['/media/rustprism/wysiwyg/x.jpg', null, null],
+            'the copy folder' => ['/media/optimized/wysiwyg/x.jpg', null, null],
             'a temporary folder' => ['/media/catalog/product/tmp/x.jpg', null, null],
             'not a picture the program reads' => ['/media/wysiwyg/x.gif', null, null],
             'a vector picture' => ['/media/wysiwyg/x.svg', null, null],
@@ -122,7 +122,7 @@ class LocatorTest extends TestCase
         $this->assertSame('wysiwyg/x.jpg', $locator->fromUrl('https://shop.test/media/wysiwyg/x.jpg')['path']);
         $this->assertSame('wysiwyg/x.jpg', $locator->fromUrl('http://shop.test/media/wysiwyg/x.jpg')['path']);
         $this->assertSame(
-            'http://shop.test/media/rustprism/wysiwyg/x.jpg.avif',
+            'http://shop.test/media/optimized/wysiwyg/x.jpg.avif',
             $locator->copyUrl($locator->fromUrl('http://shop.test/media/wysiwyg/x.jpg'), 'avif')
         );
     }
@@ -134,7 +134,7 @@ class LocatorTest extends TestCase
         $located = $locator->fromUrl('https://media.shop.test/pub/media/wysiwyg/x.jpg');
         $this->assertSame('wysiwyg/x.jpg', $located['path']);
         $this->assertSame(
-            'https://media.shop.test/pub/media/rustprism/wysiwyg/x.jpg.webp',
+            'https://media.shop.test/pub/media/optimized/wysiwyg/x.jpg.webp',
             $locator->copyUrl($located, 'webp')
         );
         $this->assertSame('wysiwyg/x.jpg', $locator->fromUrl('//media.shop.test/pub/media/wysiwyg/x.jpg')['path']);
@@ -180,7 +180,7 @@ class LocatorTest extends TestCase
             'content picture' => ['wysiwyg/x.JPEG', true],
             'any other folder' => ['logo/x.png', true],
             'directly in the media directory' => ['x.png', true],
-            'copy folder' => ['rustprism/wysiwyg/x.jpg', false],
+            'copy folder' => ['optimized/wysiwyg/x.jpg', false],
             'tmp' => ['tmp/catalog/product/x.jpg', false],
             'tmp below' => ['catalog/tmp/category/x.jpg', false],
             'captcha' => ['captcha/base/x.png', false],
@@ -212,33 +212,33 @@ class LocatorTest extends TestCase
         $locator = $this->locator();
 
         $this->assertSame(
-            'rustprism/catalog/product/a/b/ab.jpg.avif',
+            'optimized/catalog/product/a/b/ab.jpg.avif',
             $locator->copyPath('catalog/product/a/b/ab.jpg', 'avif')
         );
         $this->assertSame(
-            'rustprism/catalog/product/a/b/ab.png.avif',
+            'optimized/catalog/product/a/b/ab.png.avif',
             $locator->copyPath('catalog/product/a/b/ab.png', 'avif')
         );
         $this->assertSame(
-            $this->sandbox->root . '/media/rustprism/wysiwyg/deep/x.jpg.webp',
+            $this->sandbox->root . '/media/optimized/wysiwyg/deep/x.jpg.webp',
             $locator->prepare('wysiwyg/deep/x.jpg', 'webp')
         );
-        $this->assertDirectoryExists($this->sandbox->root . '/media/rustprism/wysiwyg/deep', 'the folder is made');
+        $this->assertDirectoryExists($this->sandbox->root . '/media/optimized/wysiwyg/deep', 'the folder is made');
     }
 
     public function testACopyIsOfferedWhileItHasContentAndIsNotOlderThanItsOriginal(): void
     {
         $this->sandbox->media('wysiwyg/same.jpg', 'original', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/same.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('optimized/wysiwyg/same.jpg.webp', 'copy', 1000);
         $this->sandbox->media('wysiwyg/newer-copy.jpg', 'original', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/newer-copy.jpg.webp', 'copy', 1001);
+        $this->sandbox->media('optimized/wysiwyg/newer-copy.jpg.webp', 'copy', 1001);
         $this->sandbox->media('wysiwyg/replaced.jpg', 'original', 1001);
-        $this->sandbox->media('rustprism/wysiwyg/replaced.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('optimized/wysiwyg/replaced.jpg.webp', 'copy', 1000);
         $this->sandbox->media('wysiwyg/marker.jpg', 'original', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/marker.jpg.webp', '', 1000);
+        $this->sandbox->media('optimized/wysiwyg/marker.jpg.webp', '', 1000);
         $this->sandbox->media('wysiwyg/none.jpg', 'original', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/orphan.jpg.webp', 'copy', 1000);
-        mkdir($this->sandbox->root . '/media/rustprism/wysiwyg/folder.jpg.webp');
+        $this->sandbox->media('optimized/wysiwyg/orphan.jpg.webp', 'copy', 1000);
+        mkdir($this->sandbox->root . '/media/optimized/wysiwyg/folder.jpg.webp');
         $this->sandbox->media('wysiwyg/folder.jpg', 'original', 1000);
         $locator = $this->locator();
 
@@ -255,7 +255,7 @@ class LocatorTest extends TestCase
     public function testWhatAPageSawIsRememberedForTheRequestOnly(): void
     {
         $this->sandbox->media('wysiwyg/x.jpg', 'original', 1000);
-        $copy = $this->sandbox->media('rustprism/wysiwyg/x.jpg.webp', 'copy', 1000);
+        $copy = $this->sandbox->media('optimized/wysiwyg/x.jpg.webp', 'copy', 1000);
         $locator = $this->locator();
 
         $this->assertTrue($locator->offered('wysiwyg/x.jpg', 'webp'));
@@ -267,8 +267,8 @@ class LocatorTest extends TestCase
 
     public function testTheStateOfACopyIsReadFromItsFile(): void
     {
-        $this->sandbox->media('rustprism/wysiwyg/a.jpg.webp', 'copy', 1000);
-        $this->sandbox->media('rustprism/wysiwyg/b.jpg.webp', '', 1000);
+        $this->sandbox->media('optimized/wysiwyg/a.jpg.webp', 'copy', 1000);
+        $this->sandbox->media('optimized/wysiwyg/b.jpg.webp', '', 1000);
         $locator = $this->locator();
 
         $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 1000));
@@ -285,7 +285,7 @@ class LocatorTest extends TestCase
     public function testAWrittenCopyGetsTheTimeOfItsOriginalAndAMarkerIsAnEmptyFileWithThatTime(): void
     {
         $locator = $this->locator();
-        $copy = $this->sandbox->media('rustprism/wysiwyg/a.jpg.webp', 'copy');
+        $copy = $this->sandbox->media('optimized/wysiwyg/a.jpg.webp', 'copy');
 
         $this->assertTrue($locator->seal('wysiwyg/a.jpg', 'webp', 1234));
         clearstatcache();
@@ -298,7 +298,7 @@ class LocatorTest extends TestCase
         clearstatcache();
         $this->assertSame(0, filesize($copy), 'a copy that was there is emptied');
         $this->assertSame(2345, filemtime($copy));
-        $this->assertSame(0, filesize($this->sandbox->root . '/media/rustprism/wysiwyg/new/b.png.avif'));
+        $this->assertSame(0, filesize($this->sandbox->root . '/media/optimized/wysiwyg/new/b.png.avif'));
         $this->assertFalse($locator->seal('wysiwyg/a.jpg', 'webp', 3456), 'a marker is no copy');
     }
 
