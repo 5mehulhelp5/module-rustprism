@@ -227,7 +227,7 @@ of another host, a picture named by an image preload that stays as it is, a `<st
 other than CSS or inside a script, template or comment. Not read at all: `style` attributes, style
 sheets in files, and backgrounds that a script sets from data attributes.
 
-**Width and height (0.5.0, setting `rustprism/output/dimensions`).** An `<img>` anywhere in the page
+**Width and height (0.4.3, setting `rustprism/output/dimensions`).** An `<img>` anywhere in the page
 that states neither a width nor a height gets both from the header of its file, when it is a media
 picture on the local disk. The browser then keeps the place free before the picture has loaded and
 the page does not jump (layout shift). A theme must scale pictures with `height: auto`, as the core
@@ -235,7 +235,7 @@ themes do; one that does not would show such a picture stretched, and switches t
 picture that states one of the two, that a script sets, that opts out or that is no local media
 picture is left as it is.
 
-**Defaults (0.5.0).** Every setting is on by default. Each one does nothing where its condition
+**Defaults (0.4.3).** Every setting is on by default. Each one does nothing where its condition
 fails (no usable program, media not on the local disk, no copy yet), so a shop that only installs
 the module gets copies and pages that offer them without a further step.
 
