@@ -314,6 +314,32 @@ class ImgRewriterTest extends TestCase
         );
     }
 
+    public function testThePicturesOfAShopWithStoreCodesInItsUrlsAreOffered(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
+        $img = '<img src="/media/wysiwyg/a.jpg?___store=default" srcset="/media/wysiwyg/b.jpg?___store=default 300w,'
+            . '/media/wysiwyg/a.jpg?___store=default 600w" sizes="50vw">';
+        $copies = '/media/optimized/wysiwyg/b.jpg.webp 300w, /media/optimized/wysiwyg/a.jpg.webp 600w';
+
+        $this->assertSame(
+            $this->page('<picture data-rustprism>' . self::WEBP_A . '<img src="/media/wysiwyg/a.jpg?___store=default"></picture>'),
+            $this->rewriter()->rewrite($this->page('<img src="/media/wysiwyg/a.jpg?___store=default">')),
+            'the original keeps its URL as written'
+        );
+        $this->assertSame(
+            $this->page('<link type="image/webp" rel="preload" as="image" href="/media/optimized/wysiwyg/a.jpg.webp" imagesrcset="'
+                . $copies . '" imagesizes="50vw"><picture data-rustprism><source type="image/webp" srcset="' . $copies
+                . '" sizes="50vw">' . $img . '</picture>'),
+            $this->rewriter()->rewrite($this->page('<link rel="preload" as="image" href="/media/wysiwyg/a.jpg?___store=default" '
+                . 'imagesrcset="/media/wysiwyg/b.jpg?___store=default 300w,/media/wysiwyg/a.jpg?___store=default 600w" '
+                . 'imagesizes="50vw">' . $img)),
+            'a preload and a srcset follow'
+        );
+        $stays = $this->page('<img src="/media/wysiwyg/unknown.jpg?___store=default">'
+            . '<img src="/media/wysiwyg/a.jpg?___store=default&amp;width=200">');
+        $this->assertSame($stays, $this->rewriter()->rewrite($stays), 'no copy, or a query that says more');
+    }
+
     public function testAPreloadTakesTheFormatItsPictureGetsFirstOrStays(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');

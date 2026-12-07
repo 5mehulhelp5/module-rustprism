@@ -169,7 +169,10 @@ Left exactly as they are:
   picture or for a part of a template, `<img src="…" data-rustprism-skip>` or
   `<a href="…" data-rustprism-skip><img src="…"></a>`;
 - an `<img>` whose `src` is not a plain URL of a media picture of the store: a query string, another
-  host, a data URI, a folder that gets no copies;
+  host, a data URI, a folder that gets no copies. Since 0.4.5 one query string is accepted: `?___store=<code>` and
+  nothing else, which Magento puts behind every product picture when "Add Store Code to Urls" is on.
+  It names the same file; the copy is offered without it. Any other query can stand for another
+  picture (a size, a version), so it is left alone;
 - a picture that an image preload of the page names (`<link rel="preload" as="image">`) when that
   preload stays as it is, which would otherwise be downloaded twice. Since 0.4.1 a preload follows its
   picture: when every picture it names has a copy, and every `<img>` that shows one of them is wrapped
@@ -222,8 +225,8 @@ behind it:
 A browser that knows `image-set()` with `type()` takes the first copy it can show; any other browser
 drops the second declaration as invalid and loads the original as before. Either way one file is
 loaded. `!important` is carried over. Left alone: a declaration with more than one picture or with a
-function next to it (a gradient, a colour function, a second layer), a URL with a query string or
-of another host, a picture named by an image preload that stays as it is, a `<style>` with a type
+function next to it (a gradient, a colour function, a second layer), a URL with a query string (other
+than the store code) or of another host, a picture named by an image preload that stays as it is, a `<style>` with a type
 other than CSS or inside a script, template or comment. Not read at all: `style` attributes, style
 sheets in files, and backgrounds that a script sets from data attributes.
 

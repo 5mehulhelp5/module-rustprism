@@ -21,9 +21,9 @@ use Storeframe\Rustprism\Model\Copy\Settings;
  * nothing), inside a script, template, noscript, textarea or comment (Model/Html/TagScanner), inside
  * an element whose content a page script replaces or that opts out, with one of the attributes that
  * say a script sets its picture or that opt it out, without a `src` that is a plain URL of a media
- * picture (a query string, another host, a data URI, a folder that gets no copies), named by an image
- * preload of the page that stays as it is, written in a way that leaves any doubt, and every picture
- * without a good copy.
+ * picture (a query string other than Magento's store code, another host, a data URI, a folder that gets
+ * no copies), named by an image preload of the page that stays as it is, written in a way that leaves
+ * any doubt, and every picture without a good copy.
  *
  * An image preload (`<link rel="preload" as="image">`) follows its picture: when every picture it
  * names has a copy, and every `<img>` that shows one of them is wrapped with that same format first,

@@ -27,6 +27,8 @@ use Magento\Store\Model\StoreManagerInterface;
  * A URL is a media picture only when it starts with a base media URL of the request's store (secure or
  * plain; written in full, without its scheme, or from the root when the media host is the shop's host),
  * and what follows is a plain path. Anything unusual in it is not followed up: the picture is left alone.
+ * One query is not unusual: the store code that Magento itself puts behind product pictures when store
+ * codes are in URLs (`?___store=<code>`, and nothing else). It names the same file.
  */
 class Locator implements ResetAfterRequestInterface
 {
@@ -95,7 +97,7 @@ class Locator implements ResetAfterRequestInterface
      * The media picture a URL names, when it is one that gets copies.
      *
      * `path` is the media-relative path of the file, `prefix` the start of the URL up to the media
-     * directory and `rest` what follows, both as they were written.
+     * directory and `rest` what follows, both as they were written, without Magento's store code.
      *
      * @param string $url
      * @return array{path:string, prefix:string, rest:string}|null
@@ -103,6 +105,7 @@ class Locator implements ResetAfterRequestInterface
     public function fromUrl(string $url): ?array
     {
         $url = trim($url, " \t\n\r\f");
+        $url = (string) preg_replace('~\?' . StoreManagerInterface::PARAM_NAME . '=[A-Za-z0-9_]+$~D', '', $url);
         if ($url === '' || !preg_match('~^[A-Za-z0-9._\~%+@/:-]+$~', $url)) {
             return null;
         }
