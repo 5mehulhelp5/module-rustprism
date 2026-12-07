@@ -1,6 +1,6 @@
 # Rustprism
 
-Smaller pictures for a Magento 2 or Mage-OS shop, without touching the originals.
+Image compression for Magento 2 and Mage-OS, written in Rust. Converts images to WebP and AVIF and serves them with picture tags, lazy loading and the original as fallback.
 
 ## The problem
 

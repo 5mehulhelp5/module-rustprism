@@ -1,6 +1,6 @@
 {
     "name": "storeframe/module-rustprism",
-    "description": "Smaller AVIF and WebP copies of media pictures for Magento 2 / Mage-OS, made by a small Rust program in a background job, and storefront pages that offer them with the original as the fallback.",
+    "description": "Image compression for Magento 2 and Mage-OS, written in Rust. Converts images to WebP and AVIF and serves them with picture tags, lazy loading and the original as fallback.",
     "type": "magento2-module",
     "license": "OSL-3.0",
     "authors": [
