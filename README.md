@@ -19,7 +19,7 @@ and its own templates mark every product picture to load late, also the first on
 3. **Loads pictures in a sensible order** (optional). The main picture first, pictures further down
    the page later.
 
-Everything is off after installation. With everything off, pages are exactly as without the module.
+With everything switched off, pages are exactly as without the module.
 The module adds no database table and replaces no Magento class. If anything is wrong with the
 program, the shop behaves as if the module were not there.
 
@@ -51,7 +51,7 @@ bin/magento setup:upgrade
 bin/magento rustprism:status
 ```
 
-Everything is on from the start. The background job begins to make the copies with its next run
+Everything but one setting is on from the start. The background job begins to make the copies with its next run
 (every five minutes), and a page offers a copy as soon as it exists; until then it shows the original
 as before. `rustprism:status` says whether the program and the storage pass their checks, and how
 many pictures are waiting.
@@ -75,8 +75,8 @@ folder `pub/media/optimized` can be deleted as a whole (clean the page cache aft
 
 ## Settings
 
-Stores > Configuration > Advanced > System > Rustprism. All are on by default; a shop that updates
-from 0.4.2 or older keeps what it had set and gets the new defaults for the rest.
+Stores > Configuration > Advanced > System > Rustprism. All are on by default except the last one; a shop
+that updates keeps what it had set and gets the new defaults for the rest.
 
 | Setting | Path | Scope |
 |---|---|---|
@@ -86,7 +86,7 @@ from 0.4.2 or older keeps what it had set and gets the new defaults for the rest
 | Offer the copies for background pictures named in the page's style blocks | `rustprism/output/backgrounds` | website, store |
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
-| Give pictures their width and height | `rustprism/output/dimensions` | website, store |
+| Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
 
 WebP is the default because an AVIF copy takes about ten times the processor time for a third
 fewer bytes. Clean the page cache after changing a setting of the last five.
@@ -113,6 +113,9 @@ Put `data-rustprism-skip` on an `<img>`, or on any element around it:
   selector.
 - Not covered: pictures that scripts put into the page (the product gallery after it has started,
   cart and wishlist), pictures named in style sheets, GIF and SVG, media on remote storage.
+- Width and height is off by default: where a style caps a picture's height without freeing its
+  width (`max-height` on a logo), the picture would be shown squeezed. Check such pictures before
+  switching it on.
 - The module does not make narrower pictures for phones. That was investigated and not built.
 
 ## More

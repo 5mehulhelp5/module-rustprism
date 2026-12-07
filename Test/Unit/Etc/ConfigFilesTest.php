@@ -25,7 +25,7 @@ class ConfigFilesTest extends TestCase
         return $xml;
     }
 
-    public function testThereAreExactlySevenSettingsAndEverythingIsOnByDefault(): void
+    public function testThereAreExactlySevenSettingsAndAllButDimensionsAreOnByDefault(): void
     {
         $defaults = $this->xml('etc/config.xml')->default->rustprism;
         $paths = [];
@@ -42,7 +42,7 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_BACKGROUNDS => '1',
             Settings::XML_PATH_LAZY => '1',
             Settings::XML_PATH_PRIORITY => '1',
-            Settings::XML_PATH_DIMENSIONS => '1',
+            Settings::XML_PATH_DIMENSIONS => '0',
         ], $paths);
     }
 

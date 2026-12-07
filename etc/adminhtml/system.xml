@@ -71,7 +71,8 @@
                     <config_path>rustprism/output/dimensions</config_path>
                     <comment>
                         A picture that states neither width nor height gets both from its file, so the page
-                        does not jump while pictures load. Works without copies.
+                        does not jump while pictures load. Works without copies. Off by default: a style that
+                        caps a picture's height without freeing its width shows that picture squeezed.
                     </comment>
                 </field>
             </group>

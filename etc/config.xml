@@ -12,7 +12,7 @@
                 <backgrounds>1</backgrounds>
                 <lazy>1</lazy>
                 <priority>1</priority>
-                <dimensions>1</dimensions>
+                <dimensions>0</dimensions>
             </output>
         </rustprism>
     </default>

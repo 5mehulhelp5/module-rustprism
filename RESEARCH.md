@@ -235,7 +235,15 @@ themes do; one that does not would show such a picture stretched, and switches t
 picture that states one of the two, that a script sets, that opts out or that is no local media
 picture is left as it is.
 
-**Defaults (0.4.3).** Every setting is on by default. Each one does nothing where its condition
+**Width and height is off by default (0.4.4).** On a production shop it distorted pictures whose
+style caps the height without freeing the width (`max-height: 30px` on payment logos, a fixed
+`height` on an icon): with a stated width the browser keeps that width and squeezes only the height.
+Without the attributes the browser scales both. The module cannot see such rules, they sit in style
+sheets. On the shop where the setting was measured the layout shift did not change (home 0.13 to
+0.22, category 0.14 to 0.16, on and off). No measured gain and a real risk: the setting stays, for a
+shop that has checked its pictures, and is off unless switched on.
+
+**Defaults (0.4.3, changed in 0.4.4).** Every setting except width and height is on by default. Each one does nothing where its condition
 fails (no usable program, media not on the local disk, no copy yet), so a shop that only installs
 the module gets copies and pages that offer them without a further step.
 
