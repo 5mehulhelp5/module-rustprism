@@ -3,6 +3,13 @@
     "description": "Smaller AVIF and WebP copies of media pictures for Magento 2 / Mage-OS, made by a small Rust program in a background job, and storefront pages that offer them with the original as the fallback.",
     "type": "magento2-module",
     "license": "OSL-3.0",
+    "authors": [
+        {
+            "name": "Laurentius Judhianto",
+            "homepage": "https://www.storeframe.io",
+            "role": "Architect"
+        }
+    ],
     "require": {
         "php": "~8.1.0||~8.2.0||~8.3.0||~8.4.0||~8.5.0",
         "magento/framework": "^103.0.8",
