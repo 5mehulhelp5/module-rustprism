@@ -64,6 +64,16 @@
                         page already gives a picture priority or preloads one. Works without copies.
                     </comment>
                 </field>
+                <field id="output_dimensions" translate="label comment" type="select" sortOrder="60"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Give pictures their width and height</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/dimensions</config_path>
+                    <comment>
+                        A picture that states neither width nor height gets both from its file, so the page
+                        does not jump while pictures load. Works without copies.
+                    </comment>
+                </field>
             </group>
         </section>
     </system>

@@ -43,38 +43,40 @@ scripts and style sheets: the Lighthouse score of that shop did not change.
 - Linux on x86_64 or aarch64, glibc 2.34 or newer
 - Media as plain files on the local disk
 
-## Install and switch on
+## Install
 
 ```
 composer require storeframe/module-rustprism
 bin/magento setup:upgrade
-```
-
-Then, one step at a time:
-
-```
-# 1. make the copies (the background job starts with its next run, every five minutes)
-bin/magento config:set rustprism/compression/enabled 1
-bin/magento cache:clean config
 bin/magento rustprism:status
+```
 
-# 2. when few pictures are waiting: offer the copies, for one store first
+Everything is on from the start. The background job begins to make the copies with its next run
+(every five minutes), and a page offers a copy as soon as it exists; until then it shows the original
+as before. `rustprism:status` says whether the program and the storage pass their checks, and how
+many pictures are waiting.
+
+Look at the storefront when few pictures are waiting: a category, a product, a content page, and a
+product whose picture changes with an option.
+
+To start one step at a time instead, switch off before the first run and switch on per step:
+
+```
+bin/magento config:set rustprism/output/enabled 0
 bin/magento config:set --scope=stores --scope-code=<code> rustprism/output/enabled 1
 bin/magento cache:clean config full_page
 ```
 
-Look at the storefront after step 2: a category, a product, a content page, and a product whose
-picture changes with an option.
-
 Updating from 0.3.0 or older: the copies move from `pub/media/rustprism` to `pub/media/optimized`
 by themselves with the next run. Clean the page cache afterwards.
 
-To switch off, set the setting back to 0 and clean the same caches. The copies can stay, or the
+To switch off, set the setting to 0 and clean the same caches. The copies can stay, or the
 folder `pub/media/optimized` can be deleted as a whole (clean the page cache afterwards).
 
 ## Settings
 
-Stores > Configuration > Advanced > System > Rustprism. All are off by default.
+Stores > Configuration > Advanced > System > Rustprism. All are on by default; a shop that updates
+from 0.4.2 or older keeps what it had set and gets the new defaults for the rest.
 
 | Setting | Path | Scope |
 |---|---|---|
@@ -84,9 +86,10 @@ Stores > Configuration > Advanced > System > Rustprism. All are off by default.
 | Offer the copies for background pictures named in the page's style blocks | `rustprism/output/backgrounds` | website, store |
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
+| Give pictures their width and height | `rustprism/output/dimensions` | website, store |
 
 WebP is the default because an AVIF copy takes about ten times the processor time for a third
-fewer bytes. Clean the page cache after changing a setting of the last four.
+fewer bytes. Clean the page cache after changing a setting of the last five.
 
 ## Commands
 

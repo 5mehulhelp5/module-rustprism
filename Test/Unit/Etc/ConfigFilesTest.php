@@ -8,7 +8,7 @@ use Storeframe\Rustprism\Model\Config\Source\Formats;
 use Storeframe\Rustprism\Model\Copy\Settings;
 
 /**
- * The module's configuration files: settings that are off, no table, no observer, and what
+ * The module's configuration files: settings that are on, no table, no observer, and what
  * pages load while page output is on.
  */
 class ConfigFilesTest extends TestCase
@@ -25,7 +25,7 @@ class ConfigFilesTest extends TestCase
         return $xml;
     }
 
-    public function testThereAreExactlySixSettingsAndEverythingIsOffByDefault(): void
+    public function testThereAreExactlySevenSettingsAndEverythingIsOnByDefault(): void
     {
         $defaults = $this->xml('etc/config.xml')->default->rustprism;
         $paths = [];
@@ -36,12 +36,13 @@ class ConfigFilesTest extends TestCase
         }
 
         $this->assertSame([
-            Settings::XML_PATH_ENABLED => '0',
+            Settings::XML_PATH_ENABLED => '1',
             Settings::XML_PATH_FORMATS => 'webp',
-            Settings::XML_PATH_OUTPUT_ENABLED => '0',
-            Settings::XML_PATH_BACKGROUNDS => '0',
-            Settings::XML_PATH_LAZY => '0',
-            Settings::XML_PATH_PRIORITY => '0',
+            Settings::XML_PATH_OUTPUT_ENABLED => '1',
+            Settings::XML_PATH_BACKGROUNDS => '1',
+            Settings::XML_PATH_LAZY => '1',
+            Settings::XML_PATH_PRIORITY => '1',
+            Settings::XML_PATH_DIMENSIONS => '1',
         ], $paths);
     }
 
@@ -60,6 +61,7 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_BACKGROUNDS => ['1', '1', '1'],
             Settings::XML_PATH_LAZY => ['1', '1', '1'],
             Settings::XML_PATH_PRIORITY => ['1', '1', '1'],
+            Settings::XML_PATH_DIMENSIONS => ['1', '1', '1'],
         ], $fields, 'making copies is set shop-wide, page output per website or store');
         $this->assertStringContainsString(
             '<source_model>' . Formats::class . '</source_model>',

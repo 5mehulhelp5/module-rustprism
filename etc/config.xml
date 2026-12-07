@@ -4,14 +4,15 @@
     <default>
         <rustprism>
             <compression>
-                <enabled>0</enabled>
+                <enabled>1</enabled>
                 <formats>webp</formats>
             </compression>
             <output>
-                <enabled>0</enabled>
-                <backgrounds>0</backgrounds>
-                <lazy>0</lazy>
-                <priority>0</priority>
+                <enabled>1</enabled>
+                <backgrounds>1</backgrounds>
+                <lazy>1</lazy>
+                <priority>1</priority>
+                <dimensions>1</dimensions>
             </output>
         </rustprism>
     </default>

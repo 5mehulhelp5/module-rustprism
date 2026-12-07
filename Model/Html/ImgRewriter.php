@@ -43,7 +43,8 @@ use Storeframe\Rustprism\Model\Copy\Settings;
  * about loading gets it. Priority: on a page with no `fetchpriority` on a picture and no image preload, the
  * first of those EAGER pictures that is at least LARGE pixels wide gets `fetchpriority="high"`. A
  * picture that a script sets, that opts out or that is written in a doubtful way is counted and left
- * as it is.
+ * as it is. Width and height: an `<img>` anywhere in the page that states neither gets both from the
+ * header of its file, when it is a media picture on the local disk.
  */
 class ImgRewriter
 {
@@ -98,17 +99,17 @@ class ImgRewriter
     public function rewrite(string $html, bool $copies = true): string
     {
         $formats = $copies ? $this->settings->formats() : [];
-        $lazy = $this->settings->lazyEnabled();
-        $priority = $this->settings->priorityEnabled();
-        if ($formats === [] && !$lazy && !$priority) {
+        if ($formats === [] && !$this->settings->hintsEnabled()) {
             return $html;
         }
-        $styles = $formats !== [] && $this->settings->backgroundsEnabled() ? ['style'] : [];
-        $names = array_merge(['img', 'link', 'main'], $styles);
-        $tags = $this->scanner->scan($html, $names, self::CONTAINER_ATTRIBUTES);
+        $lazy = $this->settings->lazyEnabled();
+        $priority = $this->settings->priorityEnabled();
+        $names = $formats !== [] && $this->settings->backgroundsEnabled() ? ['style'] : [];
+        $tags = $this->scanner->scan($html, ['img', 'link', 'main', ...$names], self::CONTAINER_ATTRIBUTES);
         $moved = $this->preloads->moved($html, $tags, $formats, fn (array $tag): ?array => $this->picture($tag, []));
         $preloaded = $this->preloads->named($tags, $moved);
         $hints = $this->hints($tags, $lazy, $priority && $preloaded === [] && $moved === []);
+        $hints = $this->settings->dimensionsEnabled() ? $this->sized($tags, $hints) : $hints;
         $moved += $this->styles($html, $tags, $formats, $preloaded);
         return $this->changed($html, $tags, $formats, $preloaded, $hints, $moved);
     }
@@ -259,18 +260,59 @@ class ImgRewriter
         if ($width !== '' && ctype_digit($width)) {
             return (int) $width >= self::LARGE;
         }
-        $located = $this->locator->fromUrl($attributes['src']);
+        $size = $this->size($attributes['src']);
+        return $size !== null && $size[0] >= self::LARGE;
+    }
+
+    /**
+     * The width and the height of a media picture on the local disk, in pixels; null when unknown.
+     *
+     * Read from the header of the file.
+     *
+     * @param string $url
+     * @return array{0:int, 1:int}|null
+     */
+    private function size(string $url): ?array
+    {
+        $located = $this->locator->fromUrl($url);
         $source = $located === null ? null : $this->locator->source($located['path']);
         if ($source === null) {
-            return false;
+            return null;
         }
         try {
             // phpcs:ignore Magento2.Functions.DiscouragedFunction -- reads the header of a local media file
             $size = getimagesize($source['file']);
         } catch (\Throwable $e) {
-            return false;
+            return null;
         }
-        return is_array($size) && $size[0] >= self::LARGE;
+        return is_array($size) && $size[0] > 0 && $size[1] > 0 ? [$size[0], $size[1]] : null;
+    }
+
+    /**
+     * The hints with a width and a height for every `<img>` that states neither and whose file tells.
+     *
+     * The browser then keeps the place of the picture free before it has loaded, so the page does
+     * not jump. A picture a script sets, one that opts out, one written in a doubtful way and one
+     * that states a width or a height itself are left as they are.
+     *
+     * @param list<array<string,mixed>> $tags
+     * @param array<int,array<string,string|null>> $hints
+     * @return array<int, array<string, string|null>>
+     */
+    private function sized(array $tags, array $hints): array
+    {
+        foreach ($tags as $index => $tag) {
+            $attributes = $tag['attributes'];
+            if ($tag['name'] !== 'img' || isset($attributes['width']) || isset($attributes['height'])
+                || $this->scripted($tag)) {
+                continue;
+            }
+            $size = $this->size($attributes['src']);
+            if ($size !== null) {
+                $hints[$index] = ($hints[$index] ?? []) + ['width' => (string) $size[0], 'height' => (string) $size[1]];
+            }
+        }
+        return $hints;
     }
 
     /**

@@ -62,7 +62,7 @@ class RewritePictures implements ResetAfterRequestInterface
     {
         try {
             $offer = $this->settings->outputEnabled();
-            $hint = $this->settings->lazyEnabled() || $this->settings->priorityEnabled();
+            $hint = $this->settings->hintsEnabled();
             $body = $offer || $hint ? $this->page($httpResponse) : null;
             $offer = $offer && $this->readiness->storageProblem() === null;
             if ($body !== null && ($offer || $hint)) {

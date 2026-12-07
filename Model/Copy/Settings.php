@@ -21,6 +21,7 @@ class Settings
     public const XML_PATH_LAZY = 'rustprism/output/lazy';
     public const XML_PATH_PRIORITY = 'rustprism/output/priority';
     public const XML_PATH_BACKGROUNDS = 'rustprism/output/backgrounds';
+    public const XML_PATH_DIMENSIONS = 'rustprism/output/dimensions';
 
     /** Every format the program writes, in the order a page offers them: the smaller one first. */
     public const FORMATS = ['avif', 'webp'];
@@ -107,5 +108,25 @@ class Settings
     public function backgroundsEnabled(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PATH_BACKGROUNDS, ScopeInterface::SCOPE_STORE);
+    }
+
+    /**
+     * Whether pictures of a page of the request's store that state no size get their width and height.
+     *
+     * @return bool
+     */
+    public function dimensionsEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_DIMENSIONS, ScopeInterface::SCOPE_STORE);
+    }
+
+    /**
+     * Whether a setting that changes the `<img>` tags themselves, with or without copies, is on.
+     *
+     * @return bool
+     */
+    public function hintsEnabled(): bool
+    {
+        return $this->lazyEnabled() || $this->priorityEnabled() || $this->dimensionsEnabled();
     }
 }

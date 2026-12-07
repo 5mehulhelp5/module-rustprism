@@ -36,8 +36,8 @@ resize").
 |---|---|---|
 | Smaller copies made in a background job, in a folder of their own | WebP 31 % and AVIF 21 % of the original bytes on a sample catalog; 24 % (WebP) on the real shop | **Yes**, the core of the module |
 | Offer the copies with `<picture>` and keep the original as the fallback | One cached page serves every browser; nothing to configure in the web server | **Yes** |
-| Lazy loading and priority for the main picture, by position in the page | Works; no measurable change of the Lighthouse score on the real shop | **Yes** since 0.3.0, two settings, off by default |
-| Copies for background pictures named in a `<style>` element of the page | Works: a second declaration with `image-set()` and `type()`; a browser without it keeps the original | **Yes** since 0.4.2, one setting, off by default |
+| Lazy loading and priority for the main picture, by position in the page | Works; no measurable change of the Lighthouse score on the real shop | **Yes** since 0.3.0, two settings |
+| Copies for background pictures named in a `<style>` element of the page | Works: a second declaration with `image-set()` and `type()`; a browser without it keeps the original | **Yes** since 0.4.2, one setting |
 | Choose the format in the web server from the `Accept` header | Needs web server and cache changes on every installation, and a cache that varies by header | No |
 | An image service in front of the web server | Same objection, plus a new service to run | No, designed only |
 | Write the copy next to its original (`a.jpg.avif`) | Mixes the module's files into folders Magento and other modules own and empty | No: one folder of its own |
@@ -226,6 +226,18 @@ function next to it (a gradient, a colour function, a second layer), a URL with 
 of another host, a picture named by an image preload that stays as it is, a `<style>` with a type
 other than CSS or inside a script, template or comment. Not read at all: `style` attributes, style
 sheets in files, and backgrounds that a script sets from data attributes.
+
+**Width and height (0.5.0, setting `rustprism/output/dimensions`).** An `<img>` anywhere in the page
+that states neither a width nor a height gets both from the header of its file, when it is a media
+picture on the local disk. The browser then keeps the place free before the picture has loaded and
+the page does not jump (layout shift). A theme must scale pictures with `height: auto`, as the core
+themes do; one that does not would show such a picture stretched, and switches the setting off. A
+picture that states one of the two, that a script sets, that opts out or that is no local media
+picture is left as it is.
+
+**Defaults (0.5.0).** Every setting is on by default. Each one does nothing where its condition
+fails (no usable program, media not on the local disk, no copy yet), so a shop that only installs
+the module gets copies and pages that offer them without a further step.
 
 The last two settings change the `<img>` tags themselves. They need no copies and work with media on
 any storage. Pictures are counted in page order from the first `<main>` start tag, or from the start

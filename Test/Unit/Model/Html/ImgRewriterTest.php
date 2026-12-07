@@ -626,4 +626,21 @@ class ImgRewriterTest extends TestCase
             $on->rewrite($page)
         );
     }
+
+    public function testAPictureWithoutASizeGetsItsWidthAndHeightFromItsFile(): void
+    {
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAYAAACddGYaAAAAEUlEQVR4nGNkYGD4z4AEmBgAEBkBA2uVJCQAAAAASUVORK5CYII=');
+        $this->sandbox->media('wysiwyg/s.png', (string) $png);
+        $this->sandbox->media('wysiwyg/t.png', 'no picture at all');
+        $on = $this->rewriter([Settings::XML_PATH_DIMENSIONS => true]);
+        $stay = '<img src="/media/wysiwyg/s.png" width="9"><img src="/media/wysiwyg/s.png" height="9">'
+            . '<img data-src="/media/wysiwyg/s.png" src="/media/wysiwyg/s.png"><img src="/media/wysiwyg/t.png">'
+            . '<img src="/static/x.png"><img src="/media/wysiwyg/gone.png">';
+        $page = $this->page('<img src="/media/wysiwyg/s.png" alt="a">' . $stay);
+
+        $this->assertSame($page, $this->rewriter()->rewrite($page));
+        $out = $on->rewrite($page);
+        $this->assertSame($this->page('<img width="3" height="2" src="/media/wysiwyg/s.png" alt="a">' . $stay), $out);
+        $this->assertSame($out, $on->rewrite($out), 'a second pass changes nothing');
+    }
 }
