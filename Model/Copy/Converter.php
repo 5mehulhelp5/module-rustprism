@@ -10,7 +10,7 @@ use Storeframe\Rustprism\Model\Cores;
  * Asks the program for a few copies and leaves on disk what came of each.
  *
  * A copy that was written gets the modification time of its original, which is what makes it good
- * (Model/Copy/Locator). When the copy would not be at least ten percent smaller, the program does not
+ * (Model/Copy/Locator). When the copy would be larger than its original, the program does not
  * convert this kind of picture, or the conversion failed, an empty file is left at the copy's path:
  * the marker that this original was tried. A copy that could not be written (a full disk, a folder
  * that may not be written to) says nothing about the picture: it leaves no marker and is tried again

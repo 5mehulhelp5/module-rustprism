@@ -33,8 +33,8 @@ class Settings
     /** The encoder quality of each format, 1 to 100. */
     public const QUALITY = ['avif' => 65, 'webp' => 80];
 
-    /** A copy is kept only when it is at least this many percent smaller than its original. */
-    public const MIN_SAVING_PERCENT = 10;
+    /** The percent a copy must be smaller than its original to be kept: 0 keeps every copy that is not larger. */
+    public const MIN_SAVING_PERCENT = 0;
 
     /** The folder under the media directory that holds every copy and nothing else. */
     public const COPY_FOLDER = 'optimized';

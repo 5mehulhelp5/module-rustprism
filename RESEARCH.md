@@ -88,7 +88,7 @@ originals are shown meanwhile): clean the page cache after such an update.
 | At the copy's path | Meaning |
 |---|---|
 | a file with content, not older than the original | a good copy; pages offer it |
-| an empty file, not older than the original | a marker: this original was tried and gets no copy (not at least 10 % smaller, a kind the program does not convert, or a failed conversion) |
+| an empty file, not older than the original | a marker: this original was tried and gets no copy (the copy would be larger than the original, a kind the program does not convert, or a failed conversion) |
 | a file older than the original, or nothing | work for the next run |
 
 A copy gets the modification time of the original it was made from. An original that is replaced has
@@ -204,8 +204,9 @@ attribute on the image or on its container, or change the selector to `a img` or
 
 ### Fixed values
 
-WebP quality 80, AVIF quality 65, a copy at least 10 % smaller than its original, half
-the processor cores, four minutes per run. The qualities were measured (`rust/README.md`): a WebP at
+WebP quality 80, AVIF quality 65, every copy kept that is not larger than its original (up to
+0.4.11 a copy had to be at least 10 % smaller; markers left by that rule stay until the copies are
+deleted), half the processor cores, four minutes per run. The qualities were measured (`rust/README.md`): a WebP at
 80 is about 0.43 of the bytes of a quality-85 JPEG, an AVIF at 65 about 0.29, and an AVIF takes about
 ten times the processor time of a WebP.
 
@@ -638,7 +639,7 @@ product page the full-size copies (251 KB) were lighter than what was served wit
 | Finding | What happened | State |
 |---|---|---|
 | Palette PNGs, PNGs with named transparency, 16-bit and low-depth PNGs | The first version refused them, so many logos and icons got no copy | Converted since the first release |
-| Flat logos and icons | The WebP is often not 10 % smaller | They keep their PNG; by design |
+| Flat logos and icons | The WebP is sometimes larger than the PNG | They keep their PNG; by design |
 | AVIF speed | 257 s against 23 s for WebP on the same 1,326 pictures | Until 0.4.9 WebP alone was the default. Since 0.4.10 both are made: the AVIF pass is long, runs once in the background, and WebP alone is one setting away |
 | Memory budget | The first budget counted decoding only. Measured: one 12-megapixel picture peaked at 337 MB for AVIF and 136 MB for WebP against 38 MB assumed, and more cores meant more work done one at a time | Since 0.2.1 each job is weighed by its format (about 32 bytes per pixel for AVIF, 13 for WebP, more with transparency) and admitted against the whole budget: a batch that peaked at 1.37 GiB peaks at 0.54 GiB |
 | Freed memory kept per thread by the C library | A batch grew to 1.10 GiB where 0.71 GiB was in use | The program starts itself once more with a trim threshold set |

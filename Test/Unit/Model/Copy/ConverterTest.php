@@ -63,9 +63,9 @@ class ConverterTest extends TestCase
         $root = $this->kit->sandbox->root . '/media/';
         $this->assertSame(['jobs' => [
             ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'optimized/wysiwyg/a.jpg.webp',
-                'format' => 'webp', 'quality' => 80, 'min_saving_percent' => 10],
+                'format' => 'webp', 'quality' => 80, 'min_saving_percent' => 0],
             ['source' => $root . 'wysiwyg/a.jpg', 'target' => $root . 'optimized/wysiwyg/a.jpg.avif',
-                'format' => 'avif', 'quality' => 65, 'min_saving_percent' => 10],
+                'format' => 'avif', 'quality' => 65, 'min_saving_percent' => 0],
         ]], $this->kit->sandbox->lastInput());
         $this->assertSame(
             ['convert', '--max-source-pixels', '25000000', '--threads', '3'],
