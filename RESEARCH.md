@@ -13,7 +13,7 @@ catalog, and one real shop with a custom theme, a front cache and about 450,000 
 | What it costs | processor time, memory, bytes |
 | Findings that shaped the design | small tests that decided a rule |
 | What was tested, and the result | the proofs |
-| Faster catalog resize | built and proven as a prototype, then parked |
+| Faster catalog resize | an optional part, off by default: how it works and what was measured |
 | Narrower pictures for phones | investigated, not built |
 | What did not work, or not at first | defects and their state |
 | Not tested | what nobody should assume |
@@ -27,7 +27,7 @@ catalog, and one real shop with a custom theme, a front cache and about 450,000 
 3. A full `catalog:images:resize` is slow: PHP works on one core and decodes the original again
    for every size. The first visitor of a new picture waits while PHP makes all its sizes.
 
-The module solves 1 and 2. Point 3 was built as a prototype and parked (see "Faster catalog
+The module solves 1 and 2. Point 3 is an optional part, off by default (see "Faster catalog
 resize").
 
 ## Ideas, and what became of each
@@ -46,14 +46,15 @@ resize").
 | Make a missing copy while the visitor waits | A slow request, and work in the request path that can fail | No: the background job only |
 | AVIF for every resized size at resize time | 43.7 s for 960 files on eight cores | No: too slow for the request path |
 | Rewrite pictures that scripts control (gallery, option pickers) | A script that swaps `src` would fight the `<source>` elements | No: left alone; a small script removes the sources when `src` changes |
-| Faster catalog resize in Rust (PHP decides, Rust draws) | Built and proven in a throwaway shop: a full resize in 25 s against 131 s | Parked, see its section |
+| Faster catalog resize in Rust (PHP decides, Rust draws) | A full resize in 25 s against 131 s in a throwaway shop; 12 s against 66 s for the same pictures on a real shop | **Yes** since 0.4.8, one setting, off by default |
 | Narrower widths for phones (`srcset` ladder 320 to 1024 px) | Estimated gain of 3 % of picture bytes on 3x phones | No, see its section |
 
 ## How it works
 
 Requires the framework package `magento/framework` 103.0.8 or a later 103 release. The module has one
-plugin (on the page result of the storefront), one cron job in a group of its own, two commands and
-five settings; no database table, no observer, no preference.
+plugin on the page result of the storefront, one cron job in a group of its own, two commands and
+its settings; no database table, no observer, no preference. The optional resize part adds one plugin
+and one constructor argument on Magento's resize service (see "Faster catalog resize").
 
 | Part | What it does |
 |---|---|
@@ -65,6 +66,7 @@ five settings; no database table, no observer, no preference.
 | `Plugin/RewritePictures.php`, `Model/Html/` | offers the copies in storefront pages |
 | `view/frontend/` | one CSS rule and one small script, loaded only while page output is on |
 | `Model/Binary.php`, `Model/Readiness.php` | finds the binary, checks it, runs it without a shell; any problem means the module does nothing |
+| `Model/Image/`, `Model/Batch.php`, `Plugin/FlushBatch.php` | the optional resize part: records the sizes Magento asks for and has the program draw them |
 | `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
 
 **Where copies live.** The copy of `pub/media/<path>` in a format is `pub/media/optimized/<path>.<format>`,
@@ -470,7 +472,7 @@ pages were the same as before the release. Lazy loading could not show an effect
 other extension already puts `loading` on every later picture, and pictures that say how they load
 are left alone. Its rules are proven by unit tests only.
 
-## Faster catalog resize: built as a prototype, parked
+## Faster catalog resize: optional, off by default
 
 **The problem.** `bin/magento catalog:images:resize` makes every size of every product picture.
 PHP does that on one core and decodes the original again for each size. The same code runs when a
@@ -479,7 +481,7 @@ visitor asks for a picture whose sizes do not exist yet. Measured on the real sh
 | What | Time |
 |---|---|
 | 40 originals in 24 sizes each (960 files), PHP | 33.3 s |
-| The same, a Rust prototype on one core | 6.9 s |
+| The same, the Rust program on one core | 6.9 s |
 | The same, on eight cores | 1.4 s |
 | First request of a picture without sizes (24 files made) | 0.3 to 8.8 s |
 | The resize command when every file exists | 5 s |
@@ -494,7 +496,7 @@ cores. A job with a watermark, a format other than JPEG or PNG, or without a wid
 never written down: Magento draws it as always. Every job the program refuses or fails is drawn by
 Magento in the same run. Other modules' steps after a picture is saved still run, once per file.
 
-**What was proven** (throwaway Mage-OS 3.6 shop, production mode, 58 originals, 22 sizes,
+**What was proven first** (throwaway Mage-OS 3.6 shop, production mode, 58 originals, 22 sizes,
 1,232 files; a shared and busy machine, so times are rough):
 
 | Check | Result |
@@ -509,22 +511,61 @@ Magento in the same run. Other modules' steps after a picture is saved still run
 | Other modules' steps on save | run exactly once per file, in the same order |
 | A watermark on one size | those files drawn by Magento; the run 151 s → 56 s |
 
-**How equal the pictures are.** 1,232 pairs against PHP's output: inside the picture the mean
-difference was at most 0.91 of 255 levels. Two limits set beforehand were missed: 37 JPEGs differed
-at the edge between picture and frame (up to 9 levels, up to 15 px wide), and a flat one-colour PNG
-was 18 % larger than PHP's.
+**How to switch it on.** `bin/magento config:set rustprism/resize/enabled 1`, then clean the
+config cache. `bin/magento rustprism:status` says in its `resize:` line whether the program draws, or
+why Magento does. The program draws only when all of this holds: the setting is on, media are plain
+local files, the configured image adapter is GD2 (the one whose pictures the program reproduces), no
+module has a plugin on the framework's image object, and the binary passes its checks. In every
+other case Magento draws as without the module. A shop that uses the ImageMagick adapter is such a
+case: the setting changes nothing there.
 
-**Why it is parked.** It speeds up a deploy step and the first view of a new picture. It sends no
-visitor fewer bytes, which is what the module is for. It is also the one part that reaches into a
-Magento service, where the rest only adds a plugin on rendered pages; that is more surface to
-collide with other modules. And the gain depends on the theme: watermarked sizes and sizes without
-a width and height stay at PHP's speed. The module was cut down to one job before its first
-release.
+**On a real shop** (8 cores, custom theme, GD2 adapter, module 0.4.8 code; 37 product pictures of
+12.3 MB together, 32 sizes each, 1,184 files; the cached sizes of these pictures were set aside, the
+resize command run, and the shop's own files put back afterwards):
 
-**State.** The code is not in the module. It is in this repository's history, in the commits
-before "Make copies from the files alone". Not proven before it was parked: a real shop, nginx
-with php-fpm, two first requests for the same picture at once, sizes without a frame, a real
-picture optimiser of another module on save, the ARM build, and the two missed limits above.
+| Check | Magento (PHP) | With the program |
+|---|---|---|
+| `catalog:images:resize`, whole command | 75.2 s | 21.4 s |
+| The same less the 9.0 s the command takes when every file exists | 66 s | 12 s |
+| Files made | 1,184 | 1,184, the same paths, dimensions and permissions |
+| First request of a picture without sizes (originals of 75 to 220 KB, 32 files made) | 1.2 to 2.1 s | 1.6 to 2.5 s |
+
+The command is the gain. The first request of a small original is not faster: starting Magento and
+the program costs as much as PHP needs to draw a small picture. It was faster for large originals in
+the throwaway shop (2,400 px: 5.55 s → 0.62 s).
+
+With the ImageMagick adapter configured on the same shop and the setting on, the status line said
+why Magento draws, and the command drew all 1,184 files with PHP, as without the module.
+
+**How equal the pictures are.** The 1,184 pairs of that shop, PHP's file against the program's:
+104 files are the same byte for byte, and of the rest the mean difference per file is at most 0.10 of
+255 levels (0.002 on average). The file sizes together are 54.3 MB and 54.2 MB. Two things differ
+by design of the two encoders and are not seen:
+
+- A JPEG's encoder blocks that lie across the edge between picture and frame carry a one-level
+  rounding difference of the scaled picture into the frame: a few levels, within 16 px of the edge.
+  The same two lossless frames put through one encoder reproduce the difference exactly.
+- In two PNGs with transparency, nine fully transparent pixels kept a colour where PHP stores black.
+  Nothing is shown at such a pixel.
+
+`Test/golden/run.sh` draws 56 sizes of public pictures with the framework's own adapter and with the
+program and compares them against limits fixed beforehand (mean, 99th percentile, 8 x 8 blocks,
+frame, file type, file size): 56 compared, 0 outside the limits; 21.1 s against 4.6 s on one thread.
+
+**What it does not speed up.** Sizes with a watermark, sizes without a width and a height, pictures
+that are not JPEG or PNG, PNGs with a palette, a transparent colour or sixteen bits, and anything the
+program refuses or fails: Magento draws those in the same run.
+
+**Why it is off by default.** It sends no visitor fewer bytes, which is what the module is for; it
+shortens a deploy step and the wait after a mass import. It is also the one part that reaches into a
+Magento service, where the rest only adds a plugin on rendered pages. And the gain depends on the
+shop: its image adapter, its theme's watermarks, its cores.
+
+**Not proven.** Two first requests for the same picture at once (each starts its own program; the
+files are written under temporary names and renamed, so the last one wins with the same picture), a
+real picture optimiser of another module on save, the ARM build on a real shop, and a queue consumer
+that runs for days (it checks the binary once when it starts).
+
 ## Narrower pictures for phones: investigated, not built
 
 Of 2,000 random pictures of the real shop, 25 %
@@ -566,6 +607,6 @@ pictures of the real shop: every picture got the same outcome.
 - A Hyvä storefront, and Magento's application-server mode.
 - The ARM build on a real shop (it is built and its tests pass).
 - AVIF over a whole real shop (only WebP ran there).
-- The catalog resize prototype on a real shop (see its section).
+- For the resize part, what its section lists under "Not proven".
 - A JPEG cut exactly at a scan boundary is not detected as damaged.
 - Pure-noise pictures can use more memory than their weight (AVIF by up to a quarter).

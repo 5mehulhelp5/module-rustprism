@@ -19,6 +19,11 @@ and its own templates mark every product picture to load late, also the first on
 3. **Loads pictures in a sensible order** (optional). The main picture first, pictures further down
    the page later.
 
+4. **Makes Magento's own resize faster** (optional, off by default). `catalog:images:resize` and
+   the first view of a new product picture draw every size in PHP on one core. With this on, Magento
+   still decides every size and path, and the Rust program draws them on all cores. Whatever it does
+   not handle, Magento draws as before.
+
 With everything switched off, pages are exactly as without the module.
 The module adds no database table and replaces no Magento class. If anything is wrong with the
 program, the shop behaves as if the module were not there.
@@ -32,6 +37,9 @@ Measured on a production shop with about 450,000 pictures:
 | All pictures together: originals against their copies | 15.2 GB | 3.8 GB |
 | Picture bytes of the home page, on a phone | 1,314 KB | 720 KB |
 | Picture bytes of a product page, on a phone | 527 KB | 456 KB |
+
+The optional resize, on a production shop with 8 cores: the same 1,184 resized product pictures took
+66 seconds with PHP and 12 seconds with the program.
 
 Smaller pictures save transfer. They do not by themselves make a page fast that is held back by
 scripts and style sheets: the Lighthouse score of that shop did not change.
@@ -75,7 +83,7 @@ folder `pub/media/optimized` can be deleted as a whole (clean the page cache aft
 
 ## Settings
 
-Stores > Configuration > Advanced > System > Rustprism. All are on by default except the last one; a shop
+Stores > Configuration > Advanced > System > Rustprism. All are on by default except the last two; a shop
 that updates keeps what it had set and gets the new defaults for the rest.
 
 | Setting | Path | Scope |
@@ -87,9 +95,11 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
 | Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
+| Draw resized product pictures with the program (off by default) | `rustprism/resize/enabled` | shop |
 
 WebP is the default because an AVIF copy takes about ten times the processor time for a third
-fewer bytes. Clean the page cache after changing a setting of the last five.
+fewer bytes. Clean the page cache after changing a setting of the five that begin with
+`rustprism/output`.
 
 ## Commands
 
@@ -117,11 +127,13 @@ Put `data-rustprism-skip` on an `<img>`, or on any element around it:
   width (`max-height` on a logo), the picture would be shown squeezed. Check such pictures before
   switching it on.
 - The module does not make narrower pictures for phones. That was investigated and not built.
+- The faster resize works with Magento's standard image adapter (GD2). A shop set to ImageMagick
+  keeps Magento's own resize; `rustprism:status` says so.
 
 ## More
 
 - [RESEARCH.md](https://github.com/Storeframe/module-rustprism/blob/main/RESEARCH.md): how the
-  module works in detail, what it costs, what was investigated and measured (also a faster catalog
+  module works in detail, what it costs, what was investigated and measured (also the faster catalog
   resize and narrower pictures for phones), what did not work, and what was not tested.
 - `rust/README.md` in the repository: the program, its tests and the release build.
 

@@ -1,14 +1,27 @@
 # rustprism (Rust program)
 
-Writes AVIF and WebP copies of JPEG and PNG pictures from a job list. The PHP module decides which
-pictures and where the copies go; this program only converts.
+Writes AVIF and WebP copies of JPEG and PNG pictures from a job list, and draws resized pictures from
+another. The PHP module decides which pictures and where the files go; this program only converts
+and draws.
 
 ## Use
 
 ```
 rustprism convert [--threads N] [--max-source-pixels N] < jobs.json
+rustprism draw [--threads N] [--max-source-pixels N] < jobs.json
 rustprism --version
 ```
+
+`draw` takes `{"jobs":[{"source":"/abs/original","sizes":[{"target":"/abs/file","width":240,
+"height":300,"keep_aspect_ratio":true,"keep_frame":true,"keep_transparency":true,
+"constrain_only":true,"background":[255,255,255],"quality":80}]}]}`, decodes each original once and
+draws every size with the geometry and pixel rules of the framework's GD image adapter, in the
+original's own file type (a progressive JPEG, an interlaced PNG). It answers one result per size in
+input order, `ok`, `refused` or `failed`; a size that is not `ok` writes no file and is for the
+caller's own image code. Refused on purpose: a watermark, a size without a width and a height, a
+quality below 24, a PNG with a palette, a transparent colour or a depth other than eight bits, a JPEG
+without its end marker, and an unknown field. `Test/golden/run.sh` compares its pictures with the
+adapter's. The rest of this file is about `convert`.
 
 | Option | Default | Meaning |
 |---|---|---|
