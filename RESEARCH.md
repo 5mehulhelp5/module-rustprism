@@ -236,7 +236,9 @@ must not spend the processor time on AVIF; it can be set with `bin/magento confi
 directory make the WebP copy alone. When such a walk has come through, an empty file
 `.first-pass` in the copy folder says so, and every later walk makes whatever is missing in both
 formats. A new shop therefore has a smaller copy of every picture after about a tenth of the
-whole time, instead of picture by picture over all of it; the whole time is the same. Deleting the copy folder deletes the file too, so the order starts over.
+whole time, instead of picture by picture over all of it; the whole time is the same. Measured
+on the test shop of the 8-hour pass above (46,074 pictures, two threads): from the first WebP
+copy to the last in 44 minutes 43 seconds, none failed, and the first AVIF copy 8 seconds later. Deleting the copy folder deletes the file too, so the order starts over.
 
 **The WebP only stands in (0.4.17).** With both formats set, a picture that has a good AVIF copy
 needs no WebP: none is made for it, and pages name the AVIF copy alone from the moment it may be

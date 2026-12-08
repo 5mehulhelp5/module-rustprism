@@ -102,8 +102,8 @@ that updates keeps what it had set and gets the new defaults for the rest.
 The copies end up as AVIF, the smallest format current browsers show. An AVIF copy takes about ten
 times the processor time of a WebP, so the first pass over a large catalog takes hours in the
 background (measured: 46,000 pictures, 2.4 GB, in 8 hours 11 minutes on a four-core server where
-the job uses two cores). That is why the job makes a WebP copy of every picture first: the whole
-shop is lighter within the first hour or so. Then it adds the AVIF copies, and a page names each
+the job uses two cores). That is why the job makes a WebP copy of every picture first: on that same
+server every picture had its WebP copy after 45 minutes. Then it adds the AVIF copies, and a page names each
 one as soon as it exists. The WebP only stands in. Once a picture has its AVIF copy, pages name
 that alone; a day later the WebP file is removed, so no page the cache kept still asks for it (a
 page cache set to keep pages longer than a day sets that wait instead). A browser that
