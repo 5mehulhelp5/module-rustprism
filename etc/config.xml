@@ -8,7 +8,7 @@
             </resize>
             <compression>
                 <enabled>1</enabled>
-                <formats>webp</formats>
+                <formats>avif,webp</formats>
             </compression>
             <output>
                 <enabled>1</enabled>

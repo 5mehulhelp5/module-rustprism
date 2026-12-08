@@ -21,7 +21,7 @@
                     <label>Formats of the copies</label>
                     <source_model>Storeframe\Rustprism\Model\Config\Source\Formats</source_model>
                     <config_path>rustprism/compression/formats</config_path>
-                    <comment>AVIF copies are smaller and take about ten times the processor time of WebP.</comment>
+                    <comment>AVIF copies are smaller and take about ten times the processor time of WebP. With both, a browser gets AVIF and one that cannot show it gets WebP.</comment>
                 </field>
                 <field id="output_enabled" translate="label comment" type="select" sortOrder="30"
                        showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">

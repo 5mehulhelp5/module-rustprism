@@ -89,7 +89,7 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Setting | Path | Scope |
 |---|---|---|
 | Make smaller copies of pictures | `rustprism/compression/enabled` | shop |
-| Formats of the copies: WebP (default), AVIF, or both | `rustprism/compression/formats` | shop |
+| Formats of the copies: AVIF and WebP (default), or one of them | `rustprism/compression/formats` | shop |
 | Offer the copies in storefront pages | `rustprism/output/enabled` | website, store |
 | Offer the copies for background pictures named in the page's style blocks | `rustprism/output/backgrounds` | website, store |
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
@@ -97,8 +97,12 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
 | Draw resized product pictures with the program | `rustprism/resize/enabled` | shop |
 
-WebP is the default because an AVIF copy takes about ten times the processor time for a third
-fewer bytes. Clean the page cache after changing a setting of the five that begin with
+Both formats are made by default: a browser takes the AVIF copy, which is about a third smaller,
+and one that cannot show AVIF takes the WebP. An AVIF copy takes about ten times the processor time
+of a WebP, so the first pass over a large catalog takes hours in the background (estimated at half a
+day for 450,000 pictures on four cores; WebP alone took 55 minutes there). A picture is offered in
+each format as soon as that copy exists. A shop that has run with WebP keeps those copies and gets
+the AVIF copies added. Set WebP alone to save that processor time. Clean the page cache after changing a setting of the five that begin with
 `rustprism/output`.
 
 ## Commands

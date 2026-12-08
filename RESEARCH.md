@@ -211,6 +211,15 @@ ten times the processor time of a WebP.
 Pages offer the formats that are set, when their copies exist. A format that is switched off stays
 on disk and is not offered.
 
+**The default is both formats (since 0.4.10; WebP alone before).** A page names the AVIF copy first
+and the WebP copy second, so a browser without AVIF still gets a smaller picture. A shop that ran
+with WebP keeps its copies; the background job adds the AVIF copies picture by picture, and a page
+offers each one from the moment it exists. The price is processor time, about eleven times that of
+WebP on the sample catalog, and the disk space of a second copy. The first AVIF pass over the real
+shop (450,000 pictures) was not measured: from the sample it is estimated at half a day on four
+cores, where WebP took 55 minutes. `rustprism/compression/formats` set to `webp` goes back to WebP
+alone.
+
 ### How pictures load
 
 **Background pictures (0.4.2, setting `rustprism/output/backgrounds`).** A page can name a picture
@@ -284,7 +293,7 @@ binary:        /var/www/html/vendor/storeframe/module-rustprism/bin/rustprism-x8
 version:       rustprism 0.2.1 (accepted: rustprism 0.2.1)
 binary check:  ok
 storage:       ok
-compression:   on (rustprism/compression/enabled), formats: webp
+compression:   on (rustprism/compression/enabled), formats: avif, webp
 conversion:    READY: a background job makes copies every five minutes
 page output:   on (rustprism/output/enabled, as set for the default store)
 pictures:      9772 (812.4 MB)
@@ -584,7 +593,7 @@ product page the full-size copies (251 KB) were lighter than what was served wit
 |---|---|---|
 | Palette PNGs, PNGs with named transparency, 16-bit and low-depth PNGs | The first version refused them, so many logos and icons got no copy | Converted since the first release |
 | Flat logos and icons | The WebP is often not 10 % smaller | They keep their PNG; by design |
-| AVIF speed | 257 s against 23 s for WebP on the same 1,326 pictures | WebP is the default; AVIF is a choice |
+| AVIF speed | 257 s against 23 s for WebP on the same 1,326 pictures | Until 0.4.9 WebP alone was the default. Since 0.4.10 both are made: the AVIF pass is long, runs once in the background, and WebP alone is one setting away |
 | Memory budget | The first budget counted decoding only. Measured: one 12-megapixel picture peaked at 337 MB for AVIF and 136 MB for WebP against 38 MB assumed, and more cores meant more work done one at a time | Since 0.2.1 each job is weighed by its format (about 32 bytes per pixel for AVIF, 13 for WebP, more with transparency) and admitted against the whole budget: a batch that peaked at 1.37 GiB peaks at 0.54 GiB |
 | Freed memory kept per thread by the C library | A batch grew to 1.10 GiB where 0.71 GiB was in use | The program starts itself once more with a trim threshold set |
 | Damaged JPEG check | It refused a healthy JPEG with bytes after its end and accepted a truncated one | Since 0.2.1 trailing bytes are fine and a decoder warning fails the picture |

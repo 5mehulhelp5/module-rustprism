@@ -42,7 +42,7 @@ class ConfigFilesTest extends TestCase
         $this->assertSame([
             Gate::XML_PATH_ENABLED => '1',
             Settings::XML_PATH_ENABLED => '1',
-            Settings::XML_PATH_FORMATS => 'webp',
+            Settings::XML_PATH_FORMATS => 'avif,webp',
             Settings::XML_PATH_OUTPUT_ENABLED => '1',
             Settings::XML_PATH_BACKGROUNDS => '1',
             Settings::XML_PATH_LAZY => '1',
