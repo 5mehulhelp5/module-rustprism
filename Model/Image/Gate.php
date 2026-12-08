@@ -5,19 +5,18 @@ namespace Storeframe\Rustprism\Model\Image;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Image;
-use Magento\Framework\Image\Adapter\AdapterInterface;
-use Magento\Framework\Image\Adapter\ConfigInterface;
 use Magento\Framework\Interception\ConfigInterface as InterceptionConfig;
 use Storeframe\Rustprism\Model\Readiness;
 
 /**
  * Whether the rustprism program may draw resized pictures in this process.
  *
- * It may when the setting is on, media files are plain files on the local file system, the configured
- * image adapter is GD2, the one whose pictures the program reproduces, no module has a plugin on the
- * image object, and the binary passes its checks (Model/Readiness for the files and the binary). The
- * setting is read first and alone: while it is off nothing else is looked at. What the other checks
- * found is kept for the process; the binary is asked last, because its check costs the most.
+ * It may when the setting is on, media files are plain files on the local file system, no module has a
+ * plugin on the image object, and the binary passes its checks (Model/Readiness for the files and the
+ * binary). Which image adapter the shop is configured with plays no part: the program draws the way
+ * the GD2 adapter does, and what it leaves is drawn by the configured adapter. The setting is read
+ * first and alone: while it is off nothing else is looked at. What the other checks found is kept for
+ * the process; the binary is asked last, because its check costs the most.
  */
 class Gate
 {
@@ -36,13 +35,11 @@ class Gate
     /**
      * @param ScopeConfigInterface $scopeConfig
      * @param Readiness $readiness
-     * @param ConfigInterface $adapterConfig
      * @param InterceptionConfig $interceptionConfig
      */
     public function __construct(
         private readonly ScopeConfigInterface $scopeConfig,
         private readonly Readiness $readiness,
-        private readonly ConfigInterface $adapterConfig,
         private readonly InterceptionConfig $interceptionConfig
     ) {
     }
@@ -59,20 +56,6 @@ class Gate
         } catch (\Throwable $e) {
             return false;
         }
-    }
-
-    /**
-     * Null when the configured image adapter is the one the program reproduces; otherwise why not.
-     *
-     * @return string|null
-     */
-    public function adapterProblem(): ?string
-    {
-        $alias = (string) $this->adapterConfig->getAdapterAlias();
-        if ($alias !== AdapterInterface::ADAPTER_GD2) {
-            return sprintf('the configured image adapter is "%s", not %s', $alias, AdapterInterface::ADAPTER_GD2);
-        }
-        return null;
     }
 
     /**
@@ -104,7 +87,6 @@ class Gate
     {
         if (!$this->checked) {
             $this->checkedProblem = $this->readiness->storageProblem()
-                ?? $this->adapterProblem()
                 ?? $this->imageHookProblem()
                 ?? $this->readiness->binaryProblem();
             $this->checked = true;

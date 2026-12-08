@@ -17,7 +17,7 @@ use Storeframe\Rustprism\Model\Readiness;
 
 /**
  * Stand-ins for the parts of a shop the module is configured by: settings, the store's base URLs, the
- * image adapter and the plugins of other modules.
+ * configured image adapter and the plugins of other modules.
  */
 class Shop
 {
@@ -74,21 +74,14 @@ class Shop
     }
 
     /**
-     * The gate of the resize part in a shop with that image adapter and those plugins.
+     * The image adapter configuration of a shop set to that adapter.
      *
-     * @param Readiness $readiness
-     * @param array<string, mixed> $values settings by path, over the defaults above
-     * @param string $adapterAlias the configured image adapter
-     * @param string[] $hooked the types the interception configuration knows plugins for
-     * @return Gate
+     * @param string $adapterAlias
+     * @return AdapterConfig
      */
-    public static function gate(
-        Readiness $readiness,
-        array $values = [],
-        string $adapterAlias = 'GD2',
-        array $hooked = []
-    ): Gate {
-        $adapterConfig = new class ($adapterAlias) implements AdapterConfig {
+    public static function adapterConfig(string $adapterAlias = 'GD2'): AdapterConfig
+    {
+        return new class ($adapterAlias) implements AdapterConfig {
             /**
              * @param string $alias
              */
@@ -112,6 +105,18 @@ class Shop
                 return [];
             }
         };
+    }
+
+    /**
+     * The gate of the resize part in a shop with those plugins.
+     *
+     * @param Readiness $readiness
+     * @param array<string, mixed> $values settings by path, over the defaults above
+     * @param string[] $hooked the types the interception configuration knows plugins for
+     * @return Gate
+     */
+    public static function gate(Readiness $readiness, array $values = [], array $hooked = []): Gate
+    {
         $interception = new class ($hooked) implements InterceptionConfig {
             /**
              * @param string[] $hooked
@@ -135,7 +140,7 @@ class Shop
             {
             }
         };
-        return new Gate(self::config($values), $readiness, $adapterConfig, $interception);
+        return new Gate(self::config($values), $readiness, $interception);
     }
 
     /**

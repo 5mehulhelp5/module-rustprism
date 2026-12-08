@@ -131,8 +131,9 @@ Put `data-rustprism-skip` on an `<img>`, or on any element around it:
   width (`max-height` on a logo), the picture would be shown squeezed. Check such pictures before
   switching it on.
 - The module does not make narrower pictures for phones. That was investigated and not built.
-- The faster resize works with Magento's standard image adapter (GD2). A shop set to ImageMagick
-  keeps Magento's own resize; `rustprism:status` says so.
+- The program draws resized pictures the way Magento's standard GD2 adapter does, also on a shop
+  set to another adapter, where only what the program leaves is drawn by that adapter. Switch
+  `rustprism/resize/enabled` off to keep that adapter's pictures.
 
 ## More
 

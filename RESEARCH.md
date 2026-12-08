@@ -523,10 +523,9 @@ Magento in the same run. Other modules' steps after a picture is saved still run
 **The setting.** `rustprism/resize/enabled`, on by default since 0.4.9 (0.4.8 shipped it off). To
 switch it off: `bin/magento config:set rustprism/resize/enabled 0`, then clean the config cache. `bin/magento rustprism:status` says in its `resize:` line whether the program draws, or
 why Magento does. The program draws only when all of this holds: the setting is on, media are plain
-local files, the configured image adapter is GD2 (the one whose pictures the program reproduces), no
-module has a plugin on the framework's image object, and the binary passes its checks. In every
-other case Magento draws as without the module. A shop that uses the ImageMagick adapter is such a
-case: the setting changes nothing there.
+local files, no module has a plugin on the framework's image object, and the binary passes its
+checks. In every other case Magento draws as without the module. Which image adapter the shop is
+configured with is not a condition (see below).
 
 **On a real shop** (8 cores, custom theme, GD2 adapter, module 0.4.8 code; 37 product pictures of
 12.3 MB together, 32 sizes each, 1,184 files; the cached sizes of these pictures were set aside, the
@@ -543,8 +542,15 @@ The command is the gain. The first request of a small original is not faster: st
 the program costs as much as PHP needs to draw a small picture. It was faster for large originals in
 the throwaway shop (2,400 px: 5.55 s → 0.62 s).
 
-With the ImageMagick adapter configured on the same shop and the setting on, the status line said
-why Magento draws, and the command drew all 1,184 files with PHP, as without the module.
+**Shops set to another image adapter.** Until 0.4.10 the program drew only where the configured
+adapter was GD2; on a shop set to another one Magento drew everything. Since 0.4.11 there is one
+engine for resized pictures whatever the adapter setting: with the setting on the program draws, and
+what it refuses or fails is drawn by the configured adapter through the framework's own factory.
+Pictures drawn by the program follow GD2's geometry and pixel rules, so on a shop that used another
+adapter newly resized pictures can differ slightly from older ones. The `resize:` line of
+`rustprism:status` names the configured adapter when it is not GD2. To keep that adapter's
+pictures, switch the setting off. This has not been measured yet on a shop with another adapter:
+neither the time gained nor how far the program's pictures are from that adapter's.
 
 **How equal the pictures are.** The 1,184 pairs of that shop, PHP's file against the program's:
 104 files are the same byte for byte, and of the rest the mean difference per file is at most 0.10 of
@@ -573,7 +579,8 @@ switch it off and keep everything else.
 **Not proven.** Two first requests for the same picture at once (each starts its own program; the
 files are written under temporary names and renamed, so the last one wins with the same picture), a
 real picture optimiser of another module on save, the ARM build on a real shop, and a queue consumer
-that runs for days (it checks the binary once when it starts).
+that runs for days (it checks the binary once when it starts), and a shop configured with another
+image adapter than GD2 (speed and picture difference not measured yet).
 
 ## Narrower pictures for phones: investigated, not built
 

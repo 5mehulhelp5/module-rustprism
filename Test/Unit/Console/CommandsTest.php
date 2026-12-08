@@ -56,7 +56,8 @@ class CommandsTest extends TestCase
             Shop::settings($settings),
             $this->kit->walker,
             $this->kit->run($settings),
-            Shop::gate($readiness, $settings, $adapter)
+            Shop::gate($readiness, $settings),
+            Shop::adapterConfig($adapter)
         ));
         $tester->execute([]);
         return $tester;
@@ -129,19 +130,37 @@ class CommandsTest extends TestCase
             "\nresize:        READY: the program draws resized JPEG and PNG pictures\n",
             $this->showStatus($on)->getDisplay()
         );
-        $other = $this->showStatus($on, 'IMAGEMAGICK');
-        $this->assertStringContainsString(
-            "\nresize:        NOT READY: Magento draws resized pictures: "
-            . "the configured image adapter is \"IMAGEMAGICK\", not GD2\n",
-            $other->getDisplay()
-        );
-        $this->assertSame(0, $other->getStatusCode(), 'Magento draws, so nothing is broken');
 
         unlink($this->kit->binary->path());
         $this->kit->binary = $this->kit->sandbox->binaryWithoutFile();
         $this->assertStringContainsString(
             "\nresize:        NOT READY: Magento draws resized pictures: binary missing: ",
             $this->showStatus($on + [Settings::XML_PATH_ENABLED => '0'])->getDisplay()
+        );
+    }
+
+    public function testWithAnotherImageAdapterTheResizeLineNamesWhoDrawsWhatTheProgramLeaves(): void
+    {
+        $on = [Gate::XML_PATH_ENABLED => '1'];
+
+        $other = $this->showStatus($on, 'IMAGEMAGICK');
+        $this->assertStringContainsString(
+            "\nresize:        READY: the program draws resized JPEG and PNG pictures; "
+            . "what it leaves is drawn by the configured adapter (IMAGEMAGICK)\n",
+            $other->getDisplay()
+        );
+        $this->assertSame(0, $other->getStatusCode());
+
+        $this->assertStringContainsString(
+            "\nresize:        OFF: Magento draws resized pictures (rustprism/resize/enabled)\n",
+            $this->showStatus([Gate::XML_PATH_ENABLED => '0'], 'IMAGEMAGICK')->getDisplay(),
+            'switched off, the adapter is not named'
+        );
+        unlink($this->kit->binary->path());
+        $this->kit->binary = $this->kit->sandbox->binaryWithoutFile();
+        $this->assertStringContainsString(
+            "\nresize:        NOT READY: Magento draws resized pictures: binary missing: ",
+            $this->showStatus($on + [Settings::XML_PATH_ENABLED => '0'], 'IMAGEMAGICK')->getDisplay()
         );
     }
 
@@ -201,7 +220,8 @@ class CommandsTest extends TestCase
             Shop::settings(),
             $this->createStub(Walker::class),
             $this->createStub(Run::class),
-            $this->createStub(Gate::class)
+            $this->createStub(Gate::class),
+            Shop::adapterConfig()
         ));
 
         $tester->execute([]);
@@ -334,7 +354,8 @@ class CommandsTest extends TestCase
             Shop::settings(),
             $this->createStub(Walker::class),
             $this->createStub(Run::class),
-            $this->createStub(Gate::class)
+            $this->createStub(Gate::class),
+            Shop::adapterConfig()
         ))->getName());
         $this->assertSame('rustprism:convert', (new Convert($this->createStub(Run::class)))->getName());
         $this->assertStringContainsString('>' . Status::class . '</item>', $di);

@@ -74,7 +74,7 @@ class ResizeChainTest extends TestCase
     }
 
     /**
-     * The module's classes over a shop whose media is the sandbox's and whose image adapter is GD2.
+     * The module's classes over a shop whose media is the sandbox's.
      *
      * @param array<string, array<string, mixed>> $viewImages
      * @param Binary|null $binary
@@ -94,7 +94,6 @@ class ResizeChainTest extends TestCase
         $gate = Shop::gate(
             new Readiness(Shop::config($settings), $binary, $this->sandbox->mediaFilesystem()),
             $settings,
-            'GD2',
             $hooked
         );
         $batch = new Batch($binary, $this->core, new NullLogger(), new SourceLimit('-1'));
