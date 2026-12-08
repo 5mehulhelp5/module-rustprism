@@ -16,16 +16,6 @@
                         rustprism. Originals are never changed. Check with bin/magento rustprism:status.
                     </comment>
                 </field>
-                <field id="compression_formats" translate="label comment" type="select" sortOrder="20"
-                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
-                    <label>Formats of the copies</label>
-                    <source_model>Storeframe\Rustprism\Model\Config\Source\Formats</source_model>
-                    <config_path>rustprism/compression/formats</config_path>
-                    <comment>
-                        AVIF copies are smaller and take about ten times the processor time of WebP. With both,
-                        a browser gets AVIF and one that cannot show it gets WebP.
-                    </comment>
-                </field>
                 <field id="output_enabled" translate="label comment" type="select" sortOrder="30"
                        showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
                     <label>Offer the copies in storefront pages</label>

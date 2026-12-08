@@ -6,7 +6,6 @@ namespace Storeframe\Rustprism\Test\Unit\Model\Copy;
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Store\Model\ScopeInterface;
 use PHPUnit\Framework\TestCase;
-use Storeframe\Rustprism\Model\Config\Source\Formats;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
@@ -32,16 +31,6 @@ class SettingsTest extends TestCase
                 Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(),
                 (string) $value
             );
-        }
-    }
-
-    public function testEveryChoiceOfTheAdminFieldIsUnderstood(): void
-    {
-        $values = array_column((new Formats())->toOptionArray(), 'value');
-
-        $this->assertSame(['webp', 'avif', 'avif,webp'], $values);
-        foreach ($values as $value) {
-            $this->assertNotSame([], Shop::settings([Settings::XML_PATH_FORMATS => $value])->formats(), $value);
         }
     }
 

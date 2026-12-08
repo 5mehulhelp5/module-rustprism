@@ -4,7 +4,6 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Test\Unit\Etc;
 
 use PHPUnit\Framework\TestCase;
-use Storeframe\Rustprism\Model\Config\Source\Formats;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Image\Factory;
 use Storeframe\Rustprism\Model\Image\Gate;
@@ -62,7 +61,6 @@ class ConfigFilesTest extends TestCase
 
         $this->assertSame([
             Settings::XML_PATH_ENABLED => ['1', '0', '0'],
-            Settings::XML_PATH_FORMATS => ['1', '0', '0'],
             Settings::XML_PATH_OUTPUT_ENABLED => ['1', '1', '1'],
             Settings::XML_PATH_BACKGROUNDS => ['1', '1', '1'],
             Settings::XML_PATH_LAZY => ['1', '1', '1'],
@@ -71,10 +69,7 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_DIMENSIONS => ['1', '1', '1'],
             Gate::XML_PATH_ENABLED => ['1', '0', '0'],
         ], $fields, 'making copies and resizing are set shop-wide, page output per website or store');
-        $this->assertStringContainsString(
-            '<source_model>' . Formats::class . '</source_model>',
-            $this->file('etc/adminhtml/system.xml')
-        );
+        $this->assertArrayNotHasKey(Settings::XML_PATH_FORMATS, $fields, 'the formats are no choice of the admin');
     }
 
     public function testTheResizeSettingHasAGroupOfItsOwn(): void

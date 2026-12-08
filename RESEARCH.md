@@ -227,8 +227,10 @@ smaller). The speed followed the bytes, not the count: about 50 pictures a minut
 pictures, and the last 23,000 small ones within an hour. The pictures left without a copy after
 the retry of 0.4.13 (62 for AVIF, 552 for WebP) are those whose copy would be larger. The first
 AVIF pass over the real shop (450,000 pictures) was not measured; WebP alone took 55 minutes
-there. `rustprism/compression/formats` set to `webp` goes back to WebP
-alone.
+there. There is no admin field for the formats since 0.4.15: with WebP made
+first, a shop is lighter early and gets its AVIF copies with time. The value
+`rustprism/compression/formats` is still read (`webp`, `avif` or `avif,webp`), for a server that
+must not spend the processor time on AVIF; it can be set with `bin/magento config:set`.
 
 **WebP first, then AVIF (0.4.14).** With both formats set, the first walks over the media
 directory make the WebP copy alone. When such a walk has come through, an empty file
