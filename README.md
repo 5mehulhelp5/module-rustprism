@@ -19,7 +19,7 @@ and its own templates mark every product picture to load late, also the first on
 3. **Loads pictures in a sensible order** (optional). The main picture first, pictures further down
    the page later.
 
-4. **Makes Magento's own resize faster** (optional, off by default). `catalog:images:resize` and
+4. **Makes Magento's own resize faster.** `catalog:images:resize` and
    the first view of a new product picture draw every size in PHP on one core. With this on, Magento
    still decides every size and path, and the Rust program draws them on all cores. Whatever it does
    not handle, Magento draws as before.
@@ -38,7 +38,7 @@ Measured on a production shop with about 450,000 pictures:
 | Picture bytes of the home page, on a phone | 1,314 KB | 720 KB |
 | Picture bytes of a product page, on a phone | 527 KB | 456 KB |
 
-The optional resize, on a production shop with 8 cores: the same 1,184 resized product pictures took
+The resize, on a production shop with 8 cores: the same 1,184 resized product pictures took
 66 seconds with PHP and 12 seconds with the program.
 
 Smaller pictures save transfer. They do not by themselves make a page fast that is held back by
@@ -83,7 +83,7 @@ folder `pub/media/optimized` can be deleted as a whole (clean the page cache aft
 
 ## Settings
 
-Stores > Configuration > Advanced > System > Rustprism. All are on by default except the last two; a shop
+Stores > Configuration > Advanced > System > Rustprism. All are on by default except width and height; a shop
 that updates keeps what it had set and gets the new defaults for the rest.
 
 | Setting | Path | Scope |
@@ -95,7 +95,7 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
 | Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
-| Draw resized product pictures with the program (off by default) | `rustprism/resize/enabled` | shop |
+| Draw resized product pictures with the program | `rustprism/resize/enabled` | shop |
 
 WebP is the default because an AVIF copy takes about ten times the processor time for a third
 fewer bytes. Clean the page cache after changing a setting of the five that begin with

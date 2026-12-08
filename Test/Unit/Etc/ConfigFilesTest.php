@@ -11,7 +11,7 @@ use Storeframe\Rustprism\Model\Image\Gate;
 use Storeframe\Rustprism\Plugin\FlushBatch;
 
 /**
- * The module's configuration files: settings that are on, the resize part that is off, no table, no
+ * The module's configuration files: settings that are on (all but width and height), no table, no
  * observer, the one argument and the one plugin on the resize service, and what pages load while page
  * output is on.
  */
@@ -40,7 +40,7 @@ class ConfigFilesTest extends TestCase
         }
 
         $this->assertSame([
-            Gate::XML_PATH_ENABLED => '0',
+            Gate::XML_PATH_ENABLED => '1',
             Settings::XML_PATH_ENABLED => '1',
             Settings::XML_PATH_FORMATS => 'webp',
             Settings::XML_PATH_OUTPUT_ENABLED => '1',

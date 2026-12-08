@@ -13,7 +13,7 @@ catalog, and one real shop with a custom theme, a front cache and about 450,000 
 | What it costs | processor time, memory, bytes |
 | Findings that shaped the design | small tests that decided a rule |
 | What was tested, and the result | the proofs |
-| Faster catalog resize | an optional part, off by default: how it works and what was measured |
+| Faster catalog resize | one setting, on by default: how it works and what was measured |
 | Narrower pictures for phones | investigated, not built |
 | What did not work, or not at first | defects and their state |
 | Not tested | what nobody should assume |
@@ -27,7 +27,7 @@ catalog, and one real shop with a custom theme, a front cache and about 450,000 
 3. A full `catalog:images:resize` is slow: PHP works on one core and decodes the original again
    for every size. The first visitor of a new picture waits while PHP makes all its sizes.
 
-The module solves 1 and 2. Point 3 is an optional part, off by default (see "Faster catalog
+The module solves 1 and 2. Point 3 is solved by a part of its own with one setting (see "Faster catalog
 resize").
 
 ## Ideas, and what became of each
@@ -46,14 +46,14 @@ resize").
 | Make a missing copy while the visitor waits | A slow request, and work in the request path that can fail | No: the background job only |
 | AVIF for every resized size at resize time | 43.7 s for 960 files on eight cores | No: too slow for the request path |
 | Rewrite pictures that scripts control (gallery, option pickers) | A script that swaps `src` would fight the `<source>` elements | No: left alone; a small script removes the sources when `src` changes |
-| Faster catalog resize in Rust (PHP decides, Rust draws) | A full resize in 25 s against 131 s in a throwaway shop; 12 s against 66 s for the same pictures on a real shop | **Yes** since 0.4.8, one setting, off by default |
+| Faster catalog resize in Rust (PHP decides, Rust draws) | A full resize in 25 s against 131 s in a throwaway shop; 12 s against 66 s for the same pictures on a real shop | **Yes** since 0.4.8, one setting, on by default since 0.4.9 |
 | Narrower widths for phones (`srcset` ladder 320 to 1024 px) | Estimated gain of 3 % of picture bytes on 3x phones | No, see its section |
 
 ## How it works
 
 Requires the framework package `magento/framework` 103.0.8 or a later 103 release. The module has one
 plugin on the page result of the storefront, one cron job in a group of its own, two commands and
-its settings; no database table, no observer, no preference. The optional resize part adds one plugin
+its settings; no database table, no observer, no preference. The resize part adds one plugin
 and one constructor argument on Magento's resize service (see "Faster catalog resize").
 
 | Part | What it does |
@@ -66,7 +66,7 @@ and one constructor argument on Magento's resize service (see "Faster catalog re
 | `Plugin/RewritePictures.php`, `Model/Html/` | offers the copies in storefront pages |
 | `view/frontend/` | one CSS rule and one small script, loaded only while page output is on |
 | `Model/Binary.php`, `Model/Readiness.php` | finds the binary, checks it, runs it without a shell; any problem means the module does nothing |
-| `Model/Image/`, `Model/Batch.php`, `Plugin/FlushBatch.php` | the optional resize part: records the sizes Magento asks for and has the program draw them |
+| `Model/Image/`, `Model/Batch.php`, `Plugin/FlushBatch.php` | the resize part: records the sizes Magento asks for and has the program draw them |
 | `rust/` | the program's source, tests and build scripts (`rust/README.md`); not part of the installed package |
 
 **Where copies live.** The copy of `pub/media/<path>` in a format is `pub/media/optimized/<path>.<format>`,
@@ -472,7 +472,7 @@ pages were the same as before the release. Lazy loading could not show an effect
 other extension already puts `loading` on every later picture, and pictures that say how they load
 are left alone. Its rules are proven by unit tests only.
 
-## Faster catalog resize: optional, off by default
+## Faster catalog resize
 
 **The problem.** `bin/magento catalog:images:resize` makes every size of every product picture.
 PHP does that on one core and decodes the original again for each size. The same code runs when a
@@ -511,8 +511,8 @@ Magento in the same run. Other modules' steps after a picture is saved still run
 | Other modules' steps on save | run exactly once per file, in the same order |
 | A watermark on one size | those files drawn by Magento; the run 151 s → 56 s |
 
-**How to switch it on.** `bin/magento config:set rustprism/resize/enabled 1`, then clean the
-config cache. `bin/magento rustprism:status` says in its `resize:` line whether the program draws, or
+**The setting.** `rustprism/resize/enabled`, on by default since 0.4.9 (0.4.8 shipped it off). To
+switch it off: `bin/magento config:set rustprism/resize/enabled 0`, then clean the config cache. `bin/magento rustprism:status` says in its `resize:` line whether the program draws, or
 why Magento does. The program draws only when all of this holds: the setting is on, media are plain
 local files, the configured image adapter is GD2 (the one whose pictures the program reproduces), no
 module has a plugin on the framework's image object, and the binary passes its checks. In every
@@ -556,10 +556,10 @@ frame, file type, file size): 56 compared, 0 outside the limits; 21.1 s against 
 that are not JPEG or PNG, PNGs with a palette, a transparent colour or sixteen bits, and anything the
 program refuses or fails: Magento draws those in the same run.
 
-**Why it is off by default.** It sends no visitor fewer bytes, which is what the module is for; it
-shortens a deploy step and the wait after a mass import. It is also the one part that reaches into a
-Magento service, where the rest only adds a plugin on rendered pages. And the gain depends on the
-shop: its image adapter, its theme's watermarks, its cores.
+**Why it has a setting of its own.** It sends no visitor fewer bytes, which is what the rest of the
+module is for; it shortens a deploy step and the wait after a mass import. It is also the one part
+that reaches into a Magento service, where the rest only adds a plugin on rendered pages. A shop can
+switch it off and keep everything else.
 
 **Not proven.** Two first requests for the same picture at once (each starts its own program; the
 files are written under temporary names and renamed, so the last one wins with the same picture), a

@@ -4,7 +4,7 @@
     <default>
         <rustprism>
             <resize>
-                <enabled>0</enabled>
+                <enabled>1</enabled>
             </resize>
             <compression>
                 <enabled>1</enabled>
