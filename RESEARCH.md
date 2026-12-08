@@ -45,7 +45,8 @@ resize").
 | A database table that records every copy | Built first, then removed: the files already say everything | No: the files are the truth |
 | Make a missing copy while the visitor waits | A slow request, and work in the request path that can fail | No: the background job only |
 | AVIF for every resized size at resize time | 43.7 s for 960 files on eight cores | No: too slow for the request path |
-| Rewrite pictures that scripts control (gallery, option pickers) | A script that swaps `src` would fight the `<source>` elements | No: left alone; a small script removes the sources when `src` changes |
+| Rewrite pictures that scripts control (option pickers, lazy loaders) | A script that swaps `src` would fight the `<source>` elements | No: left alone; a small script removes the sources when `src` changes |
+| Give the product gallery the copies through its own data | All gallery pictures of a real product page load as copies in three browser engines, none twice | **Yes** since 0.4.11, one setting |
 | Faster catalog resize in Rust (PHP decides, Rust draws) | A full resize in 25 s against 131 s in a throwaway shop; 12 s against 66 s for the same pictures on a real shop | **Yes** since 0.4.8, one setting, on by default since 0.4.9 |
 | Narrower widths for phones (`srcset` ladder 320 to 1024 px) | Estimated gain of 3 % of picture bytes on 3x phones | No, see its section |
 
@@ -163,8 +164,8 @@ Left exactly as they are:
 - everything that is not a whole storefront HTML page: fragments, JSON, admin pages, emails;
 - an `<img>` inside any `<picture>`, or inside a script, template, noscript, textarea or comment;
 - an `<img>` inside an element that carries `data-gallery-role`: the core gallery widget builds the
-  gallery from its own data and loads the original, so a wrapped placeholder would make the browser
-  load a copy and then the original as well;
+  gallery from its own data. The one exception is the picture the gallery shows before its script
+  starts, while the gallery is offered copies (see "The product gallery");
 - an `<img>` with `data-src`, `data-srcset`, `data-lazy`, `data-bind`, `:src` or `x-bind:src` (a script
   sets its picture);
 - an `<img>` with **`data-rustprism-skip`**, or inside any element that carries it: the opt-out for a
@@ -219,6 +220,41 @@ WebP on the sample catalog, and the disk space of a second copy. The first AVIF 
 shop (450,000 pictures) was not measured: from the sample it is estimated at half a day on four
 cores, where WebP took 55 minutes. `rustprism/compression/formats` set to `webp` goes back to WebP
 alone.
+
+### The product gallery (0.4.11, setting `rustprism/output/gallery`)
+
+The core gallery builds its pictures from data in the page: a list of items with the URLs `thumb`,
+`img` and `full`, in a `text/x-magento-init` script. One cached page goes to every browser, so the
+data cannot simply name a copy: a browser that cannot show the format would show nothing. And a
+wrapped placeholder alone made the browser load a copy and then the original (see the findings).
+
+So the page says which copies exist, and the browser's own choice decides:
+
+- A URL of a gallery item whose picture has a copy gets a mark behind it: `…/a.jpg#rp=aw,31`. `a`
+  and `w` are the formats that have a copy, and the number is the length of the URL up to the media
+  directory, behind which the copy folder goes. A mark is the fragment of the URL: a browser does
+  not send it, so anything that loads a marked URL without knowing the mark loads the original.
+  Only values of the keys `thumb`, `img` and `full` are looked at, and only plain URLs of media
+  pictures (`Model/Html/GalleryData.php`).
+- In front of the first marked script the page carries a hidden `<picture>` with an AVIF and a WebP
+  source that name no file. The browser takes the first source whose type it can show, without
+  loading anything, and so says which format it takes.
+- A mixin on `mage/gallery/gallery` (`view/frontend/web/js/gallery-copies.js`) takes the marks off
+  before the gallery sees its data and names the copy in the format the browser took. The same is
+  done with the pictures the gallery is handed later, when an option changes them.
+- The picture the gallery shows before its script starts is wrapped like any other picture and can
+  be the one that is loaded first. The gallery then asks for the same copy, which the browser has
+  already.
+
+Measured on a real shop (custom theme on the core gallery, scripts bundled, product with six
+pictures; Chromium, Firefox and WebKit): with WebP copies all 10 product picture requests were WebP,
+none was an original, none was asked for twice, no picture was broken and no script error was
+logged. With AVIF copies of some of the pictures, each engine took AVIF where it existed and WebP for
+the rest (6 and 4 requests). Before, the same page loaded every gallery picture as JPEG.
+
+Not tested: a product whose options change the gallery pictures (the marks and the later hand-over
+are covered by unit tests only), the full-screen view, and a storefront with another gallery script,
+which reads the marked URLs as plain URLs and loads the originals.
 
 ### How pictures load
 
@@ -353,8 +389,8 @@ Clean the page cache after deleting the folder.
 ### Not covered
 
 - No narrower widths: the module adds no `srcset`, `sizes`, `width` or `height` of its own.
-- Pictures that scripts put into the page: the pictures the product gallery loads, cart and wishlist
-  pictures, content loaded later.
+- Pictures that other scripts put into the page: a gallery that is not the core one, cart and
+  wishlist pictures, content loaded later.
 - Pictures named in style sheets and inline styles (backgrounds).
 - GIF, SVG and pictures that already are WebP or AVIF.
 - Media in the database or on remote storage: no copies are made and pages are not rewritten.
@@ -431,7 +467,7 @@ still fewer bytes than without the copies (189 KB against 276 KB).
 | When must the page be rewritten? | Magento's page cache saves the page at the default plugin order | The plugin runs before it, so the cache keeps the rewritten page |
 | Which picture is the main one? | "The first picture of the page" picked a menu thumbnail | Pictures are counted from the `<main>` element, and the main picture must be at least 200 px wide |
 | Which quality? | 25 photos against JPEG at quality 85: WebP at 80 is 0.43 of the bytes, AVIF at 65 is 0.29; AVIF takes about ten times the processor time | WebP 80 and AVIF 65, fixed; WebP is the default |
-| Can the product gallery's first picture be wrapped? | The gallery script then loads the original as well: two downloads | Pictures inside the gallery container are left alone |
+| Can the product gallery's first picture be wrapped? | The gallery script then loads the original as well: two downloads | Pictures inside the gallery container were left alone; since 0.4.11 the gallery gets the same copy through its data (see "The product gallery") |
 | Can option pickers keep working? | They set `img.src`, and the `<source>` would win over it | The script removes the sources when `src` or `srcset` changes |
 ## What was tested, and the result
 
@@ -549,8 +585,11 @@ what it refuses or fails is drawn by the configured adapter through the framewor
 Pictures drawn by the program follow GD2's geometry and pixel rules, so on a shop that used another
 adapter newly resized pictures can differ slightly from older ones. The `resize:` line of
 `rustprism:status` names the configured adapter when it is not GD2. To keep that adapter's
-pictures, switch the setting off. This has not been measured yet on a shop with another adapter:
-neither the time gained nor how far the program's pictures are from that adapter's.
+pictures, switch the setting off. Checked on a real shop set to another adapter: the cached sizes
+of seven product pictures were set aside and the resize command run; the program drew 224 files
+(13.4 s for the whole command, 9 s of which it takes with nothing to draw), each with the same
+path, dimensions and file type as the file the shop had before. How the pixels of the two engines
+compare was not measured.
 
 **How equal the pictures are.** The 1,184 pairs of that shop, PHP's file against the program's:
 104 files are the same byte for byte, and of the rest the mean difference per file is at most 0.10 of
@@ -579,8 +618,8 @@ switch it off and keep everything else.
 **Not proven.** Two first requests for the same picture at once (each starts its own program; the
 files are written under temporary names and renamed, so the last one wins with the same picture), a
 real picture optimiser of another module on save, the ARM build on a real shop, and a queue consumer
-that runs for days (it checks the binary once when it starts), and a shop configured with another
-image adapter than GD2 (speed and picture difference not measured yet).
+that runs for days (it checks the binary once when it starts), and how the pictures of the program
+compare pixel by pixel with those of another image adapter than GD2.
 
 ## Narrower pictures for phones: investigated, not built
 

@@ -15,7 +15,7 @@ and its own templates mark every product picture to load late, also the first on
    pixel work. Originals are never changed.
 2. **Offers the copies in storefront pages.** A picture that has a copy is wrapped in a `<picture>`
    element. The original stays the fallback, so a browser that cannot show the copy shows the
-   picture as before.
+   picture as before. The product gallery of Magento gets the copies of its pictures as well.
 3. **Loads pictures in a sensible order** (optional). The main picture first, pictures further down
    the page later.
 
@@ -92,6 +92,7 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Formats of the copies: AVIF and WebP (default), or one of them | `rustprism/compression/formats` | shop |
 | Offer the copies in storefront pages | `rustprism/output/enabled` | website, store |
 | Offer the copies for background pictures named in the page's style blocks | `rustprism/output/backgrounds` | website, store |
+| Offer the copies in the product gallery | `rustprism/output/gallery` | website, store |
 | Load pictures further down the page later | `rustprism/output/lazy` | website, store |
 | Load the main picture first | `rustprism/output/priority` | website, store |
 | Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
@@ -125,7 +126,7 @@ Put `data-rustprism-skip` on an `<img>`, or on any element around it:
 - A wrapped picture has one more element around it. A style or script that addresses the picture
   as a direct child (`a > img`) no longer matches it. Use the attribute above, or change the
   selector.
-- Not covered: pictures that scripts put into the page (the product gallery after it has started,
+- Not covered: pictures that other scripts put into the page (a gallery that is not Magento's own,
   cart and wishlist), pictures named in style sheets, GIF and SVG, media on remote storage.
 - Width and height is off by default: where a style caps a picture's height without freeing its
   width (`max-height` on a logo), the picture would be shown squeezed. Check such pictures before
