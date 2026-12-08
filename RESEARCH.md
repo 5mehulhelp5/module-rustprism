@@ -654,12 +654,23 @@ product page the full-size copies (251 KB) were lighter than what was served wit
 After the stricter checks of 0.2.1, the old and the new program were run over the same 1,500
 pictures of the real shop: every picture got the same outcome.
 
+### A Hyvä storefront in worker mode (0.4.11)
+
+Checked on a shop with the Hyvä default theme, served by a long-running PHP worker, with sample
+products: home page, a category page and a configurable product page in Chromium, Firefox and
+WebKit. Every media picture of the three pages was loaded as a copy (AVIF; 4 to 14 requests per
+page and engine, depending on what the engine loads late), none twice, none broken; the first
+picture of the main content had its priority and the later ones loaded late. The pictures the
+gallery shows at first are plain images of the page there, so they are wrapped like any other.
+Not covered on such a storefront: pictures its scripts set later (the gallery after an option
+changed it, the lightbox), which stay originals. A change of the module's settings showed in pages
+only after the workers were started again, as with any setting in that mode.
+
 ## Not tested
 
 - Real Safari, on a desktop or a phone.
 - Lazy loading on a shop with no other extension that sets `loading` (unit tests only).
 - A product listing page for the width estimate.
-- A Hyvä storefront, and Magento's application-server mode.
 - The ARM build on a real shop (it is built and its tests pass).
 - AVIF over a whole real shop (only WebP ran there).
 - For the resize part, what its section lists under "Not proven".
