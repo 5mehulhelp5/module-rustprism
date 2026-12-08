@@ -7,6 +7,7 @@ use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\Copy\Run;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Copy\Walker;
+use Storeframe\Rustprism\Model\Image\Gate;
 use Storeframe\Rustprism\Model\Readiness;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Input\InputInterface;
@@ -14,7 +15,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 
 /**
  * bin/magento rustprism:status — the binary check, the settings, the pictures, copies and markers in
- * numbers (counted from the files in one walk of the media directory) and the last run. Read-only.
+ * numbers (counted from the files in one walk of the media directory), the last run and whether resized
+ * pictures are drawn by the program. Read-only.
  * Exit code 1 when making copies is on and a check it needs fails, or the status cannot be read;
  * 0 otherwise, also while switched off.
  */
@@ -26,13 +28,15 @@ class Status extends Command
      * @param Settings $settings
      * @param Walker $walker
      * @param Run $run
+     * @param Gate $gate
      */
     public function __construct(
         private readonly Readiness $readiness,
         private readonly Binary $binary,
         private readonly Settings $settings,
         private readonly Walker $walker,
-        private readonly Run $run
+        private readonly Run $run,
+        private readonly Gate $gate
     ) {
         parent::__construct();
     }
@@ -83,6 +87,7 @@ class Status extends Command
         $output->writeln('conversion:    ' . $this->conversion($enabled, $problem));
         $output->writeln('page output:   ' . ($this->settings->outputEnabled() ? 'on' : 'off')
             . ' (' . Settings::XML_PATH_OUTPUT_ENABLED . ', as set for the default store)');
+        $output->writeln('resize:        ' . $this->resize());
         if ($storageProblem === null) {
             $this->showCounts($output, $formats);
         }
@@ -108,6 +113,22 @@ class Status extends Command
         return $problem !== null
             ? 'NOT READY: ' . $problem
             : 'READY: a background job makes copies every five minutes';
+    }
+
+    /**
+     * Whether resized pictures are drawn by the program, in words.
+     *
+     * @return string
+     */
+    private function resize(): string
+    {
+        if (!$this->gate->enabled()) {
+            return 'OFF: Magento draws resized pictures (' . Gate::XML_PATH_ENABLED . ')';
+        }
+        $problem = $this->gate->problem();
+        return $problem !== null
+            ? 'NOT READY: Magento draws resized pictures: ' . $problem
+            : 'READY: the program draws resized JPEG and PNG pictures';
     }
 
     /**

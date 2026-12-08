@@ -6,10 +6,14 @@ namespace Storeframe\Rustprism\Test\Unit\Etc;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Config\Source\Formats;
 use Storeframe\Rustprism\Model\Copy\Settings;
+use Storeframe\Rustprism\Model\Image\Factory;
+use Storeframe\Rustprism\Model\Image\Gate;
+use Storeframe\Rustprism\Plugin\FlushBatch;
 
 /**
- * The module's configuration files: settings that are on, no table, no observer, and what
- * pages load while page output is on.
+ * The module's configuration files: settings that are on, the resize part that is off, no table, no
+ * observer, the one argument and the one plugin on the resize service, and what pages load while page
+ * output is on.
  */
 class ConfigFilesTest extends TestCase
 {
@@ -25,7 +29,7 @@ class ConfigFilesTest extends TestCase
         return $xml;
     }
 
-    public function testThereAreExactlySevenSettingsAndAllButDimensionsAreOnByDefault(): void
+    public function testThereAreExactlyEightSettingsAndAllButResizeAndDimensionsAreOnByDefault(): void
     {
         $defaults = $this->xml('etc/config.xml')->default->rustprism;
         $paths = [];
@@ -36,6 +40,7 @@ class ConfigFilesTest extends TestCase
         }
 
         $this->assertSame([
+            Gate::XML_PATH_ENABLED => '0',
             Settings::XML_PATH_ENABLED => '1',
             Settings::XML_PATH_FORMATS => 'webp',
             Settings::XML_PATH_OUTPUT_ENABLED => '1',
@@ -62,14 +67,70 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_LAZY => ['1', '1', '1'],
             Settings::XML_PATH_PRIORITY => ['1', '1', '1'],
             Settings::XML_PATH_DIMENSIONS => ['1', '1', '1'],
-        ], $fields, 'making copies is set shop-wide, page output per website or store');
+            Gate::XML_PATH_ENABLED => ['1', '0', '0'],
+        ], $fields, 'making copies and resizing are set shop-wide, page output per website or store');
         $this->assertStringContainsString(
             '<source_model>' . Formats::class . '</source_model>',
             $this->file('etc/adminhtml/system.xml')
         );
     }
 
-    public function testThereIsNoTableNoObserverAndNoPreference(): void
+    public function testTheResizeSettingHasAGroupOfItsOwn(): void
+    {
+        $groups = [];
+        foreach ($this->xml('etc/adminhtml/system.xml')->xpath('//group') as $group) {
+            $paths = [];
+            foreach ($group->field as $field) {
+                $paths[] = (string) $field->config_path;
+            }
+            $groups[(string) $group->label] = $paths;
+        }
+
+        $this->assertSame(['Rustprism', 'Catalog resize'], array_keys($groups));
+        $this->assertSame([Gate::XML_PATH_ENABLED], $groups['Catalog resize']);
+        $group = $this->xml('etc/adminhtml/system.xml')->xpath('//group[@id="rustprism_resize"]')[0];
+        $this->assertSame(
+            ['1', '0', '0'],
+            [(string) $group['showInDefault'], (string) $group['showInWebsite'], (string) $group['showInStore']]
+        );
+        $this->assertSame(
+            (string) $group->field->source_model,
+            'Magento\\Config\\Model\\Config\\Source\\Yesno'
+        );
+    }
+
+    public function testTheResizeServiceGetsOneArgumentAndOnePluginAndNothingElseIsTouched(): void
+    {
+        $di = $this->xml('etc/di.xml');
+        $touched = [];
+        foreach ($di->type as $type) {
+            $name = (string) $type['name'];
+            if (!str_starts_with($name, 'Storeframe\\Rustprism\\')) {
+                $touched[] = $name;
+            }
+        }
+        $service = $di->xpath('//type[@name="Magento\\MediaStorage\\Service\\ImageResize"]')[0];
+        $arguments = [];
+        foreach ($service->arguments->argument as $argument) {
+            $arguments[(string) $argument['name']] = (string) $argument;
+        }
+        $plugins = [];
+        foreach ($di->xpath('//plugin') as $plugin) {
+            $plugins[(string) $plugin['name']] = (string) $plugin['type'];
+        }
+
+        $this->assertSame(
+            ['Magento\\MediaStorage\\Service\\ImageResize', 'Magento\\Framework\\Console\\CommandListInterface'],
+            $touched
+        );
+        $this->assertSame(['imageFactory' => Factory::class], $arguments);
+        $this->assertSame(['storeframeRustprismFlushBatch' => FlushBatch::class], $plugins);
+        $this->assertTrue(method_exists(FlushBatch::class, 'aroundResizeFromThemes'));
+        $this->assertTrue(method_exists(FlushBatch::class, 'aroundResizeFromImageName'));
+        $this->assertTrue(is_subclass_of(Factory::class, \Magento\Framework\Image\Factory::class));
+    }
+
+    public function testThereIsNoTableNoObserverNoPreferenceAndNoNewCron(): void
     {
         $module = dirname(__DIR__, 3);
 
@@ -78,10 +139,14 @@ class ConfigFilesTest extends TestCase
         $this->assertFileDoesNotExist($module . '/etc/events.xml');
         $this->assertDirectoryDoesNotExist($module . '/Setup');
         $this->assertSame([], $this->xml('etc/di.xml')->xpath('//preference'));
-        $this->assertSame([], $this->xml('etc/di.xml')->xpath('//plugin'));
+        $jobs = [];
+        foreach ($this->xml('etc/crontab.xml')->xpath('//job') as $job) {
+            $jobs[] = (string) $job['name'];
+        }
+        $this->assertCount(1, $jobs, 'the job that makes copies and no other');
     }
 
-    public function testTheModuleLoadsAfterTheThemeModuleOnlyAndThePackageAsksForWhatItUses(): void
+    public function testTheModuleLoadsAfterTheModulesItPlugsIntoAndThePackageAsksForWhatItUses(): void
     {
         $sequence = [];
         foreach ($this->xml('etc/module.xml')->module->sequence->module as $module) {
@@ -89,13 +154,14 @@ class ConfigFilesTest extends TestCase
         }
         $composer = json_decode($this->file('composer.json'), true);
 
-        $this->assertSame(['Magento_Theme'], $sequence);
+        $this->assertSame(['Magento_MediaStorage', 'Magento_Theme'], $sequence);
         $this->assertSame(
-            ['php', 'magento/framework', 'magento/module-config', 'magento/module-cron', 'magento/module-store',
-                'magento/module-theme'],
+            ['php', 'magento/framework', 'magento/module-config', 'magento/module-cron',
+                'magento/module-media-storage', 'magento/module-store', 'magento/module-theme'],
             array_keys($composer['require'])
         );
-        $this->assertSame(['/rust', '/RESEARCH.md'], $composer['archive']['exclude']);
+        $this->assertSame(['/rust', '/Test/golden', '/RESEARCH.md'], $composer['archive']['exclude']);
+        $this->assertStringContainsString("/Test/golden export-ignore\n", $this->file('.gitattributes'));
         $this->assertSame('magento2-module', $composer['type']);
     }
 
@@ -141,8 +207,12 @@ class ConfigFilesTest extends TestCase
                 $code = (string) file_get_contents($file->getPathname());
                 $this->assertStringStartsWith("<?php\ndeclare(strict_types=1);\n", $code, $file->getPathname());
                 $this->assertStringNotContainsString('ObjectManager::getInstance', $code, $file->getPathname());
-                $this->assertStringNotContainsString('ObjectManagerInterface', $code, $file->getPathname());
                 $checked++;
+                if ($file->getPathname() === $module . '/Model/Image/Factory.php') {
+                    // the framework's image factory, which it extends, takes the object manager
+                    continue;
+                }
+                $this->assertStringNotContainsString('ObjectManagerInterface', $code, $file->getPathname());
             }
         }
         $this->assertGreaterThan(15, $checked);

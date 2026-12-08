@@ -1,6 +1,18 @@
 <?xml version="1.0"?>
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
+    <type name="Magento\MediaStorage\Service\ImageResize">
+        <arguments>
+            <argument name="imageFactory" xsi:type="object">Storeframe\Rustprism\Model\Image\Factory</argument>
+        </arguments>
+        <plugin name="storeframeRustprismFlushBatch" type="Storeframe\Rustprism\Plugin\FlushBatch"/>
+    </type>
+    <type name="Storeframe\Rustprism\Model\Image\Gate">
+        <arguments>
+            <argument name="interceptionConfig"
+                      xsi:type="object">Magento\Framework\Interception\Config\Config</argument>
+        </arguments>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">
@@ -17,6 +29,7 @@
             <argument name="binary" xsi:type="object">Storeframe\Rustprism\Model\Binary\Proxy</argument>
             <argument name="walker" xsi:type="object">Storeframe\Rustprism\Model\Copy\Walker\Proxy</argument>
             <argument name="run" xsi:type="object">Storeframe\Rustprism\Model\Copy\Run\Proxy</argument>
+            <argument name="gate" xsi:type="object">Storeframe\Rustprism\Model\Image\Gate\Proxy</argument>
         </arguments>
     </type>
     <type name="Storeframe\Rustprism\Console\Command\Convert">

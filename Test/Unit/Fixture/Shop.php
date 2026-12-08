@@ -4,15 +4,20 @@ declare(strict_types=1);
 namespace Storeframe\Rustprism\Test\Unit\Fixture;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
+use Magento\Framework\Image\Adapter\ConfigInterface as AdapterConfig;
+use Magento\Framework\Interception\ConfigInterface as InterceptionConfig;
 use Magento\Framework\UrlInterface;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\Store;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Settings;
+use Storeframe\Rustprism\Model\Image\Gate;
+use Storeframe\Rustprism\Model\Readiness;
 
 /**
- * Stand-ins for the parts of a shop the copies are configured by: settings and the store's base URLs.
+ * Stand-ins for the parts of a shop the module is configured by: settings, the store's base URLs, the
+ * image adapter and the plugins of other modules.
  */
 class Shop
 {
@@ -66,6 +71,71 @@ class Shop
                 return (bool) ($this->values[$path] ?? false);
             }
         };
+    }
+
+    /**
+     * The gate of the resize part in a shop with that image adapter and those plugins.
+     *
+     * @param Readiness $readiness
+     * @param array<string, mixed> $values settings by path, over the defaults above
+     * @param string $adapterAlias the configured image adapter
+     * @param string[] $hooked the types the interception configuration knows plugins for
+     * @return Gate
+     */
+    public static function gate(
+        Readiness $readiness,
+        array $values = [],
+        string $adapterAlias = 'GD2',
+        array $hooked = []
+    ): Gate {
+        $adapterConfig = new class ($adapterAlias) implements AdapterConfig {
+            /**
+             * @param string $alias
+             */
+            public function __construct(private readonly string $alias)
+            {
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function getAdapterAlias()
+            {
+                return $this->alias;
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function getAdapters()
+            {
+                return [];
+            }
+        };
+        $interception = new class ($hooked) implements InterceptionConfig {
+            /**
+             * @param string[] $hooked
+             */
+            public function __construct(private readonly array $hooked)
+            {
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function hasPlugins($type)
+            {
+                return in_array($type, $this->hooked, true);
+            }
+
+            /**
+             * @inheritdoc
+             */
+            public function initialize($classDefinitions = []) // phpcs:ignore Magento2.CodeAnalysis.EmptyBlock
+            {
+            }
+        };
+        return new Gate(self::config($values), $readiness, $adapterConfig, $interception);
     }
 
     /**

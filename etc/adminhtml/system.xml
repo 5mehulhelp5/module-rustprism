@@ -76,6 +76,21 @@
                     </comment>
                 </field>
             </group>
+            <group id="rustprism_resize" translate="label" type="text" sortOrder="996"
+                   showInDefault="1" showInWebsite="0" showInStore="0">
+                <label>Catalog resize</label>
+                <field id="enabled" translate="label comment" type="select" sortOrder="10"
+                       showInDefault="1" showInWebsite="0" showInStore="0" canRestore="1">
+                    <label>Draw resized product pictures with Rustprism</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/resize/enabled</config_path>
+                    <comment>
+                        Resized JPEG and PNG product pictures are drawn by the Rustprism program on all
+                        processor cores; any problem, and every picture it does not handle, means normal
+                        resizing. Check with bin/magento rustprism:status.
+                    </comment>
+                </field>
+            </group>
         </section>
     </system>
 </config>

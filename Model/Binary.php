@@ -9,7 +9,8 @@ use Magento\Framework\Component\ComponentRegistrar;
  * The rustprism binaries shipped inside this module: bin/rustprism-x86_64 and bin/rustprism-aarch64, builds
  * of the same source against glibc (2.34 or newer on the host), each with its own .sha256. The host's
  * architecture picks one. The module accepts exactly the version it ships with, and only when the chosen
- * file's sha256 equals its pin. Any problem is reported as text and the caller does nothing.
+ * file's sha256 equals its pin. Any problem is reported as text and the caller does nothing with the
+ * program: no copy is made, and a resized picture is drawn by the framework.
  *
  * The pin shows a damaged file or a build that does not belong to this module release. It is no
  * protection against someone who can write the module's folder: that someone can write the pin too.
@@ -20,7 +21,7 @@ use Magento\Framework\Component\ComponentRegistrar;
 class Binary
 {
     /** `rustprism --version` output this module release accepts. */
-    public const ACCEPTED_VERSION = 'rustprism 0.2.1';
+    public const ACCEPTED_VERSION = 'rustprism 0.5.0';
 
     /** Seconds the program may take to print its version. */
     private const VERSION_LIMIT = 5.0;
@@ -31,6 +32,24 @@ class Binary
      */
     private const CONVERT_LIMIT = 120.0;
     private const CONVERT_LIMIT_PER_COPY = 60.0;
+
+    /**
+     * Seconds a list of sizes may take on the command line (the resize command, a queue consumer): a
+     * base and a part per size. Generous, because nobody waits and a stopped run is drawn again in PHP.
+     */
+    private const DRAW_LIMIT = 60.0;
+    private const DRAW_LIMIT_PER_SIZE = 5.0;
+
+    /**
+     * Seconds a list of sizes may take while a web request waits for a missing picture: a base, a part
+     * per size, and a ceiling that holds whatever the number of sizes. The ceiling is the longest a
+     * hung program can hold a PHP worker before PHP draws the pictures itself. PHP's own
+     * max_execution_time does not count the time spent waiting for a program, so this limit is the
+     * only one.
+     */
+    private const DRAW_REQUEST_LIMIT = 5.0;
+    private const DRAW_REQUEST_LIMIT_PER_SIZE = 0.5;
+    private const DRAW_REQUEST_LIMIT_MOST = 20.0;
 
     /**
      * An original with more pixels than this is refused by the program, so that one huge upload cannot
@@ -57,14 +76,21 @@ class Binary
     private ?string $checkedProblem = null;
 
     /**
+     * @var int the process id of the program started last; 0 when it was not started
+     */
+    private int $lastPid = 0;
+
+    /**
      * @param ComponentRegistrar $componentRegistrar
      * @param string|null $machine `php_uname('m')` of the host; a value is for tests
      * @param list<string>|null $niceFiles where `nice` is looked for instead of the usual places; for tests
+     * @param float|null $drawTimeout seconds a list of sizes may take instead of drawLimit(); for tests
      */
     public function __construct(
         private readonly ComponentRegistrar $componentRegistrar,
         ?string $machine = null,
-        private readonly ?array $niceFiles = null
+        private readonly ?array $niceFiles = null,
+        private readonly ?float $drawTimeout = null
     ) {
         $this->machine = $machine ?? php_uname('m');
     }
@@ -267,6 +293,120 @@ class Binary
     }
 
     /**
+     * Seconds a list of that many sizes may take.
+     *
+     * @param int $sizes
+     * @param bool $request whether a web request waits for the pictures
+     * @return float
+     */
+    public function drawLimit(int $sizes, bool $request): float
+    {
+        if ($request) {
+            return min(
+                self::DRAW_REQUEST_LIMIT_MOST,
+                self::DRAW_REQUEST_LIMIT + self::DRAW_REQUEST_LIMIT_PER_SIZE * $sizes
+            );
+        }
+        return self::DRAW_LIMIT + self::DRAW_LIMIT_PER_SIZE * $sizes;
+    }
+
+    /**
+     * Hands a list of sizes to the binary's `draw` mode (no shell) and returns what it answered.
+     *
+     * $jobs is the program's job list for resized pictures: one entry per original with `source` and
+     * its `sizes`. $threads 0 lets the program use every core. $maxSourcePixels lowers the cap on the
+     * pixels of an original below MAX_SOURCE_PIXELS (Model/SourceLimit); it never raises it. $request
+     * says a web request waits, which shortens the time limit (drawLimit()). The answer is the one of
+     * convert(). The targets are in folders nobody tidies, so the temporary files of a run that was
+     * stopped or ended badly are removed here.
+     *
+     * @param array $jobs
+     * @param int $threads
+     * @param int|null $maxSourcePixels
+     * @param bool $request
+     * @return array{exit:int, stdout:string, stderr:string, seconds:float, started:bool, timed_out:bool}
+     */
+    public function draw(array $jobs, int $threads = 0, ?int $maxSourcePixels = null, bool $request = false): array
+    {
+        $problem = $this->problem();
+        if ($problem !== null) {
+            return $this->notStarted($problem);
+        }
+        $cap = min(self::MAX_SOURCE_PIXELS, $maxSourcePixels ?? self::MAX_SOURCE_PIXELS);
+        if ($cap < 1) {
+            return $this->notStarted('no original is small enough for the memory PHP has left');
+        }
+        $jobs = array_values($jobs);
+        $input = json_encode(['jobs' => $jobs], JSON_UNESCAPED_SLASHES);
+        if (!is_string($input)) {
+            return $this->notStarted('the job list cannot be written as JSON: ' . json_last_error_msg());
+        }
+        $targets = [];
+        foreach ($jobs as $job) {
+            foreach ($job['sizes'] ?? [] as $size) {
+                $targets[] = (string) ($size['target'] ?? '');
+            }
+        }
+        $args = ['draw', '--max-source-pixels', (string) $cap];
+        if ($threads > 0) {
+            array_push($args, '--threads', (string) $threads);
+        }
+        $answer = $this->run($args, $this->drawTimeout ?? $this->drawLimit(count($targets), $request), $input);
+        if ($answer['started'] && $answer['exit'] !== 0) {
+            $this->removeLeftovers($targets, $this->lastPid);
+        }
+        return $answer;
+    }
+
+    /**
+     * Removes the temporary files a run of the program left in the target folders.
+     *
+     * The program writes a picture as `.<target name>.<its process id>-<number>.tmp` next to the target
+     * and renames it when it is complete. Only names of exactly that form, for a target of this job
+     * list and with the process id of this run, are removed; nothing else in the folders is touched.
+     *
+     * @param list<string> $targets the files the job list asked for
+     * @param int $pid the process id the program ran under
+     * @return void
+     */
+    private function removeLeftovers(array $targets, int $pid): void
+    {
+        $prefixes = [];
+        // phpcs:disable Magento2.Functions.DiscouragedFunction -- local folders the program just wrote into
+        foreach ($pid > 0 ? $targets : [] as $target) {
+            if ($target !== '') {
+                $prefixes[dirname($target)][] = '.' . basename($target) . '.' . $pid . '-';
+            }
+        }
+        // phpcs:disable Generic.PHP.NoSilencedErrors -- a folder or file that is gone has nothing to remove
+        foreach ($prefixes as $folder => $names) {
+            foreach (@scandir($folder) ?: [] as $entry) {
+                if ($this->leftover($entry, $names) && is_file($folder . '/' . $entry)) {
+                    @unlink($folder . '/' . $entry);
+                }
+            }
+        }
+        // phpcs:enable Magento2.Functions.DiscouragedFunction, Generic.PHP.NoSilencedErrors
+    }
+
+    /**
+     * Whether a file name is one of the given beginnings followed by a number and `.tmp`.
+     *
+     * @param string $name
+     * @param list<string> $prefixes
+     * @return bool
+     */
+    private function leftover(string $name, array $prefixes): bool
+    {
+        foreach ($prefixes as $prefix) {
+            if (str_starts_with($name, $prefix) && preg_match('/^\d+\.tmp$/', substr($name, strlen($prefix)))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * What is put in front of the program to start it with the lowest priority.
      *
      * Nothing when that is not wanted or the system has no `nice`.
@@ -312,6 +452,7 @@ class Binary
      */
     private function run(array $args, float $timeout, ?string $input = null, array $starter = []): array
     {
+        $this->lastPid = 0;
         $problem = $this->startProblem();
         if ($problem !== null) {
             return $this->notStarted($problem);
@@ -349,6 +490,8 @@ class Binary
         if (!is_resource($proc)) {
             return $this->notStarted('proc_open failed');
         }
+        // phpcs:ignore Magento2.Security.InsecureFunction -- status of the process started above
+        $this->lastPid = (int) proc_get_status($proc)['pid'];
         try {
             $answer = $this->watch($proc, $pipes[1], $pipes[2], $start + $timeout);
         } finally {

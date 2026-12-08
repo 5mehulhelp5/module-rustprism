@@ -10,6 +10,7 @@ use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\Copy\Run;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Copy\Walker;
+use Storeframe\Rustprism\Model\Image\Gate;
 use Storeframe\Rustprism\Model\Readiness;
 use Storeframe\Rustprism\Test\Unit\Fixture\Kit;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
@@ -39,16 +40,23 @@ class CommandsTest extends TestCase
 
     /**
      * @param array<string, mixed> $settings
+     * @param string $adapter the configured image adapter
      * @return CommandTester
      */
-    private function showStatus(array $settings = []): CommandTester
+    private function showStatus(array $settings = [], string $adapter = 'GD2'): CommandTester
     {
+        $readiness = new Readiness(
+            Shop::config($settings),
+            $this->kit->binary,
+            $this->kit->sandbox->mediaFilesystem()
+        );
         $tester = new CommandTester(new Status(
-            new Readiness(Shop::config($settings), $this->kit->binary, $this->kit->sandbox->mediaFilesystem()),
+            $readiness,
             $this->kit->binary,
             Shop::settings($settings),
             $this->kit->walker,
-            $this->kit->run($settings)
+            $this->kit->run($settings),
+            Shop::gate($readiness, $settings, $adapter)
         ));
         $tester->execute([]);
         return $tester;
@@ -84,12 +92,13 @@ class CommandsTest extends TestCase
 
         $this->assertSame(implode("\n", [
             'binary:        ' . $this->kit->binary->path(),
-            'version:       rustprism 0.2.1 (accepted: rustprism 0.2.1)',
+            'version:       rustprism 0.5.0 (accepted: rustprism 0.5.0)',
             'binary check:  ok',
             'storage:       ok',
             'compression:   on (rustprism/compression/enabled), formats: webp',
             'conversion:    READY: a background job makes copies every five minutes',
             'page output:   on (rustprism/output/enabled, as set for the default store)',
+            'resize:        OFF: Magento draws resized pictures (rustprism/resize/enabled)',
             'pictures:      4 (2.0 MB)',
             'webp:          2 copies (1.5 MB of originals as 0.5 MB), 1 markers, 1 waiting',
             'last run:      ' . gmdate('c', 2_000_000) . ': 1 pictures seen, 0 converted (0.0 MB of originals as 0.0 MB), '
@@ -112,6 +121,30 @@ class CommandsTest extends TestCase
         $this->assertStringContainsString("last run:      none recorded\n", $display);
     }
 
+    public function testTheResizePartSaysThatItIsReadyOrWhyMagentoDraws(): void
+    {
+        $on = [Gate::XML_PATH_ENABLED => '1'];
+
+        $this->assertStringContainsString(
+            "\nresize:        READY: the program draws resized JPEG and PNG pictures\n",
+            $this->showStatus($on)->getDisplay()
+        );
+        $other = $this->showStatus($on, 'IMAGEMAGICK');
+        $this->assertStringContainsString(
+            "\nresize:        NOT READY: Magento draws resized pictures: "
+            . "the configured image adapter is \"IMAGEMAGICK\", not GD2\n",
+            $other->getDisplay()
+        );
+        $this->assertSame(0, $other->getStatusCode(), 'Magento draws, so nothing is broken');
+
+        unlink($this->kit->binary->path());
+        $this->kit->binary = $this->kit->sandbox->binaryWithoutFile();
+        $this->assertStringContainsString(
+            "\nresize:        NOT READY: Magento draws resized pictures: binary missing: ",
+            $this->showStatus($on + [Settings::XML_PATH_ENABLED => '0'])->getDisplay()
+        );
+    }
+
     public function testSwitchedOffIsShownAndIsNoFailureEvenWithoutABinary(): void
     {
         unlink($this->kit->binary->path());
@@ -119,7 +152,7 @@ class CommandsTest extends TestCase
         $tester = $this->showStatus([Settings::XML_PATH_ENABLED => '0', Settings::XML_PATH_OUTPUT_ENABLED => '0']);
 
         $this->assertStringContainsString(
-            "version:       unavailable (accepted: rustprism 0.2.1)\n",
+            "version:       unavailable (accepted: rustprism 0.5.0)\n",
             $tester->getDisplay()
         );
         $this->assertStringContainsString("binary check:  binary missing: ", $tester->getDisplay());
@@ -167,7 +200,8 @@ class CommandsTest extends TestCase
             $failing,
             Shop::settings(),
             $this->createStub(Walker::class),
-            $this->createStub(Run::class)
+            $this->createStub(Run::class),
+            $this->createStub(Gate::class)
         ));
 
         $tester->execute([]);
@@ -299,7 +333,8 @@ class CommandsTest extends TestCase
             $this->createStub(Binary::class),
             Shop::settings(),
             $this->createStub(Walker::class),
-            $this->createStub(Run::class)
+            $this->createStub(Run::class),
+            $this->createStub(Gate::class)
         ))->getName());
         $this->assertSame('rustprism:convert', (new Convert($this->createStub(Run::class)))->getName());
         $this->assertStringContainsString('>' . Status::class . '</item>', $di);

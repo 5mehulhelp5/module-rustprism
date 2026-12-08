@@ -3,6 +3,9 @@
         xsi:noNamespaceSchemaLocation="urn:magento:module:Magento_Store:etc/config.xsd">
     <default>
         <rustprism>
+            <resize>
+                <enabled>0</enabled>
+            </resize>
             <compression>
                 <enabled>1</enabled>
                 <formats>webp</formats>

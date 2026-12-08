@@ -3,6 +3,7 @@
         xsi:noNamespaceSchemaLocation="urn:magento:framework:Module/etc/module.xsd">
     <module name="Storeframe_Rustprism">
         <sequence>
+            <module name="Magento_MediaStorage"/>
             <module name="Magento_Theme"/>
         </sequence>
     </module>
