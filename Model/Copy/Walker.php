@@ -367,11 +367,19 @@ class Walker
             $totals['formats'][$format] = ['copies' => 0, 'bytes_in' => 0, 'bytes_out' => 0, 'markers' => 0,
                 'waiting' => 0];
         }
+        $standIn = in_array(Settings::FORMATS[0], $formats, true);
         foreach ($this->pictures() as $path => $picture) {
             $totals['pictures']++;
             $totals['bytes'] += $picture['size'];
+            $kinds = [];
             foreach ($formats as $format) {
                 $state = $this->locator->copyState($path, $format, $picture['mtime']);
+                $kinds[$format] = $state['kind'] ?? null;
+                if ($state === null && $format === Settings::FIRST_FORMAT && $standIn
+                    && ($kinds[Settings::FORMATS[0]] ?? null) === 'copy') {
+                    // no stand-in is made for a picture that has its best copy
+                    continue;
+                }
                 if ($state === null) {
                     $totals['formats'][$format]['waiting']++;
                 } elseif ($state['kind'] === 'marker') {

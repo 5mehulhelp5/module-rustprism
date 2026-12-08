@@ -7,6 +7,7 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
+use Storeframe\Rustprism\Test\Unit\Fixture\FixedClock;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
@@ -32,7 +33,7 @@ class LocatorTest extends TestCase
 
     private function locator(?StoreManagerInterface $stores = null): Locator
     {
-        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem());
+        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings(), new FixedClock());
     }
 
     /**
@@ -285,10 +286,13 @@ class LocatorTest extends TestCase
         $this->sandbox->media('optimized/wysiwyg/b.jpg.webp', '', 1000);
         $locator = $this->locator();
 
-        $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 1000));
-        $this->assertSame(['kind' => 'copy', 'size' => 4], $locator->copyState('wysiwyg/a.jpg', 'webp', 999));
+        $state = $locator->copyState('wysiwyg/a.jpg', 'webp', 1000);
+        $this->assertSame(['copy', 4], [$state['kind'], $state['size']]);
+        $this->assertEqualsWithDelta(time(), $state['changed'], 60, 'when the file was written');
+        $this->assertSame('copy', $locator->copyState('wysiwyg/a.jpg', 'webp', 999)['kind']);
         $this->assertNull($locator->copyState('wysiwyg/a.jpg', 'webp', 1001), 'the original is newer');
-        $this->assertSame(['kind' => 'marker', 'size' => 0], $locator->copyState('wysiwyg/b.jpg', 'webp', 1000));
+        $marker = $locator->copyState('wysiwyg/b.jpg', 'webp', 1000);
+        $this->assertSame(['marker', 0], [$marker['kind'], $marker['size']]);
         $this->assertNull(
             $locator->copyState('wysiwyg/b.jpg', 'webp', 1001),
             'a marker is tried again for a newer original'

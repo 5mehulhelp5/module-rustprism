@@ -11,6 +11,7 @@ use Storeframe\Rustprism\Model\Html\GalleryData;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Html\Preloads;
 use Storeframe\Rustprism\Model\Html\TagScanner;
+use Storeframe\Rustprism\Test\Unit\Fixture\FixedClock;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
@@ -26,9 +27,15 @@ class ImgRewriterTest extends TestCase
      */
     private Sandbox $sandbox;
 
+    /**
+     * @var FixedClock
+     */
+    private FixedClock $clock;
+
     protected function setUp(): void
     {
         $this->sandbox = new Sandbox();
+        $this->clock = new FixedClock();
     }
 
     protected function tearDown(): void
@@ -44,9 +51,16 @@ class ImgRewriterTest extends TestCase
      */
     private function rewriter(array $settings = []): ImgRewriter
     {
-        $locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem());
-        return new ImgRewriter(new TagScanner(), $locator, Shop::settings($settings), new Preloads($locator),
-            new Backgrounds($locator), new GalleryData($locator));
+        $files = $this->sandbox->mediaFilesystem();
+        $locator = new Locator(Shop::stores(), $files, Shop::settings($settings), $this->clock);
+        return new ImgRewriter(
+            new TagScanner(),
+            $locator,
+            Shop::settings($settings),
+            new Preloads($locator),
+            new Backgrounds($locator),
+            new GalleryData($locator)
+        );
     }
 
     /**
@@ -195,6 +209,29 @@ class ImgRewriterTest extends TestCase
         $page = $this->page('<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a-600.jpg 600w, /media/wysiwyg/a-1200.jpg 1200w">');
 
         $this->assertSame($page, $this->rewriter()->rewrite($page));
+    }
+
+    public function testTheQuickFormatIsNotNamedAnyMoreADayAfterTheBestCopyWasWritten(): void
+    {
+        $settings = [Settings::XML_PATH_FORMATS => 'avif,webp'];
+        $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
+        $this->done('avif', 'wysiwyg/a.jpg');
+        $page = $this->page('<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/b.jpg">');
+        $avif = '<source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif">';
+
+        $this->clock->time = (float) time() + 3600;
+        $this->assertStringContainsString($avif . self::WEBP_A, $this->rewriter($settings)->rewrite($page), 'both at first');
+
+        $this->clock->time = (float) time() + 86400 + 60;
+        $late = $this->rewriter($settings)->rewrite($page);
+        $this->assertStringContainsString($avif . '<img src="/media/wysiwyg/a.jpg">', $late);
+        $this->assertStringNotContainsString('a.jpg.webp', $late);
+        $this->assertStringContainsString('b.jpg.webp', $late, 'a picture without the best copy keeps its quick one');
+        $this->assertStringContainsString(
+            'a.jpg.webp',
+            $this->rewriter([Settings::XML_PATH_FORMATS => 'webp'])->rewrite($page),
+            'with the quick format alone it stays'
+        );
     }
 
     public function testASrcsetIsMirroredPerFormat(): void

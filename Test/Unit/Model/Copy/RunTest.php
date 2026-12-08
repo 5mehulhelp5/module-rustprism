@@ -170,6 +170,33 @@ class RunTest extends TestCase
         $this->assertSame(0, $run->execute()['done'], 'afterwards nothing is left to do');
     }
 
+    public function testTheQuickCopyIsRemovedTwoDaysAfterTheBestCopyAndNotMadeAgain(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+        $this->kit->picture('wysiwyg/b.jpg');
+        $run = $this->kit->run([Settings::XML_PATH_FORMATS => 'avif,webp']);
+        $run->execute();
+        $this->assertSame(['copy', 'copy'], [$this->kit->state('wysiwyg/a.jpg', 'avif'), $this->kit->state('wysiwyg/a.jpg')]);
+        unlink($this->kit->copy('wysiwyg/b.jpg', 'avif'));
+        $this->kit->writeCopy('wysiwyg/b.jpg', 'avif', '');
+
+        $this->kit->clock->time = (float) time() + 86400 + 60;
+        $this->assertArrayNotHasKey('replaced', $run->execute(), 'not after one day');
+        $this->assertSame('copy', $this->kit->state('wysiwyg/a.jpg'));
+
+        $this->kit->clock->time = (float) time() + 2 * 86400 + 60;
+        $late = $run->execute();
+        $this->assertSame(1, $late['replaced']);
+        $this->assertSame(['copy', 'none'], [$this->kit->state('wysiwyg/a.jpg', 'avif'), $this->kit->state('wysiwyg/a.jpg')]);
+        $this->assertSame('copy', $this->kit->state('wysiwyg/b.jpg'), 'without a best copy the quick one stays');
+
+        $again = $run->execute();
+        $this->assertSame(0, $again['done'], 'the removed copy is not made again');
+        $this->assertSame('none', $this->kit->state('wysiwyg/a.jpg'));
+        $webp = $this->kit->walker->count(['avif', 'webp'])['formats']['webp'];
+        $this->assertSame([1, 0], [$webp['copies'], $webp['waiting']], 'and it does not count as waiting');
+    }
+
     public function testARunThatUsesUpItsBudgetIsContinuedByTheNextOne(): void
     {
         $pictures = $this->pictures(20);

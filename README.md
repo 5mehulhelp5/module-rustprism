@@ -13,6 +13,8 @@ and its own templates mark every product picture to load late, also the first on
 1. **Makes smaller copies.** A background job writes a WebP or AVIF copy of every JPEG and PNG
    under `pub/media` into a folder of its own (`pub/media/optimized`). A small Rust program does the
    pixel work. Every copy that is smaller than its original is kept. Originals are never changed.
+   Every picture gets a WebP copy first, because that is quick, and then its AVIF copy. The WebP
+   only stands in: two days after a picture has its AVIF copy, the WebP is removed.
 2. **Offers the copies in storefront pages.** A picture that has a copy is wrapped in a `<picture>`
    element. The original stays the fallback, so a browser that cannot show the copy shows the
    picture as before. The product gallery of Magento gets the copies of its pictures as well.
@@ -97,13 +99,17 @@ that updates keeps what it had set and gets the new defaults for the rest.
 | Give pictures their width and height (off by default) | `rustprism/output/dimensions` | website, store |
 | Draw resized product pictures with the program | `rustprism/resize/enabled` | shop |
 
-Both formats are made by default: a browser takes the AVIF copy, which is about a third smaller,
-and one that cannot show AVIF takes the WebP. An AVIF copy takes about ten times the processor time
-of a WebP, so the first pass over a large catalog takes hours in the background (measured: 46,000 pictures,
-2.4 GB, both formats in 8 hours 11 minutes on a four-core server where the job uses two cores). The job makes the WebP copy of every picture first, so the whole
-shop is lighter within the first hour or so, and then adds the AVIF copies. A picture is offered in
-each format as soon as that copy exists. A shop that has run with WebP keeps those copies and gets
-the AVIF copies added. There is no format to choose: given time, every picture has both. Clean the page cache after changing a setting of the five that begin with
+The copies end up as AVIF, the smallest format current browsers show. An AVIF copy takes about ten
+times the processor time of a WebP, so the first pass over a large catalog takes hours in the
+background (measured: 46,000 pictures, 2.4 GB, in 8 hours 11 minutes on a four-core server where
+the job uses two cores). That is why the job makes a WebP copy of every picture first: the whole
+shop is lighter within the first hour or so. Then it adds the AVIF copies, and a page names each
+one as soon as it exists. The WebP only stands in. A day after a picture has its AVIF copy, pages
+stop naming the WebP; a day later the file is removed, so no page the cache kept still asks for
+it (a page cache set to keep pages longer than a day sets that wait instead). A browser that
+cannot show AVIF, a few percent of visitors on old versions, then gets the original picture. A
+picture whose AVIF copy would be larger than the original keeps its WebP. There is no format to
+choose. Clean the page cache after changing a setting of the five that begin with
 `rustprism/output`.
 
 ## Commands

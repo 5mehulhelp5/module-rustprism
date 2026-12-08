@@ -30,6 +30,11 @@ class Settings
     /** The format that is quick to make: with several formats set, every picture gets this one first. */
     public const FIRST_FORMAT = 'webp';
 
+    /** Magento's own setting: the seconds the page cache keeps a page. */
+    private const XML_PATH_PAGE_CACHE_TTL = 'system/full_page_cache/ttl';
+
+    private const DAY = 86400;
+
     /** The media type a page states for a copy. */
     public const MIME = ['avif' => 'image/avif', 'webp' => 'image/webp'];
 
@@ -72,6 +77,32 @@ class Settings
         $value = strtolower((string) $this->scopeConfig->getValue(self::XML_PATH_FORMATS));
         $chosen = array_map('trim', explode(',', $value));
         return array_values(array_intersect(self::FORMATS, $chosen));
+    }
+
+    /**
+     * Whether the quick format only stands in until a picture has its copy in the best format.
+     *
+     * It does when both are set: a page then names the best copy alone once it exists, and the
+     * background job removes the stand-in when no kept page names it any more.
+     *
+     * @return bool
+     */
+    public function standIn(): bool
+    {
+        $formats = $this->formats();
+        return in_array(self::FIRST_FORMAT, $formats, true) && in_array(self::FORMATS[0], $formats, true);
+    }
+
+    /**
+     * The seconds one step of retiring a stand-in copy takes.
+     *
+     * As long as the page cache may keep a page, and a day at least.
+     *
+     * @return int
+     */
+    public function standInWait(): int
+    {
+        return max(self::DAY, (int) $this->scopeConfig->getValue(self::XML_PATH_PAGE_CACHE_TTL));
     }
 
     /**

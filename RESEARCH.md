@@ -236,9 +236,21 @@ must not spend the processor time on AVIF; it can be set with `bin/magento confi
 directory make the WebP copy alone. When such a walk has come through, an empty file
 `.first-pass` in the copy folder says so, and every later walk makes whatever is missing in both
 formats. A new shop therefore has a smaller copy of every picture after about a tenth of the
-whole time, instead of picture by picture over all of it; the whole time is the same. The WebP
-copies stay afterwards: a browser without AVIF takes them. Deleting the copy folder deletes the
-file too, so the order starts over.
+whole time, instead of picture by picture over all of it; the whole time is the same. Deleting the copy folder deletes the file too, so the order starts over.
+
+**The WebP only stands in (0.4.16).** With both formats set, a picture that has a good AVIF copy
+needs no WebP: none is made for it, and the one that is there is retired in two steps of one wait
+each. The wait is the lifetime of the page cache (`system/full_page_cache/ttl`) and a day at
+least. One wait after the AVIF copy was written (the change time of its file), pages stop naming
+the WebP (`Locator::offered`). Until then both are named, which keeps a `srcset` whose pictures
+get their AVIF copies hours apart on its WebP copies instead of falling back to the originals.
+Two waits after, the background job deletes the WebP file (`replaced` in the result of a run): by
+then no page the cache kept names it. A picture without a good AVIF copy (a marker: the copy
+would be larger, or the picture is not converted) keeps its WebP. A browser without AVIF then
+gets the original; that was chosen for the disk space, about half of the originals' bytes as WebP
+on the measured shop. In the status, a picture with its AVIF copy does not count as waiting for a
+WebP. With the formats value set to `webp` alone nothing is retired. Not proven on a shop yet: the
+removal itself, which starts two days after the AVIF copies (unit tests only).
 
 ### The product gallery (0.4.11, setting `rustprism/output/gallery`)
 

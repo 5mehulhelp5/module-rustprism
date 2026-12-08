@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Model\Copy;
 
+use Storeframe\Rustprism\Model\Clock;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\DriverInterface;
@@ -64,6 +65,16 @@ class Locator implements ResetAfterRequestInterface
     private array $originals = [];
 
     /**
+     * @var array<string, int> when a copy looked at for this request was written, by format and path
+     */
+    private array $written = [];
+
+    /**
+     * @var bool|null whether the quick format only stands in, once asked for this request
+     */
+    private ?bool $standIn = null;
+
+    /**
      * @var DriverInterface|null the driver of the media directory
      */
     private ?DriverInterface $driver = null;
@@ -76,10 +87,14 @@ class Locator implements ResetAfterRequestInterface
     /**
      * @param StoreManagerInterface $storeManager
      * @param Filesystem $filesystem
+     * @param Settings $settings
+     * @param Clock $clock
      */
     public function __construct(
         private readonly StoreManagerInterface $storeManager,
-        private readonly Filesystem $filesystem
+        private readonly Filesystem $filesystem,
+        private readonly Settings $settings,
+        private readonly Clock $clock
     ) {
     }
 
@@ -91,6 +106,8 @@ class Locator implements ResetAfterRequestInterface
         $this->prefixes = [];
         $this->offered = [];
         $this->originals = [];
+        $this->standIn = null;
+        $this->written = [];
     }
 
     /**
@@ -207,7 +224,9 @@ class Locator implements ResetAfterRequestInterface
     /**
      * Whether a page may offer the copy of a picture.
      *
-     * It may when the file is there, has content and is not older than the original. One look at the
+     * It may when the file is there, has content and is not older than the original. The quick format
+     * that only stands in (Settings::standIn) may not any more when the best copy was written longer
+     * ago than Settings::standInWait: a wait later the background job removes it. One look at the
      * copy, and one at the original when there is a copy; both are remembered for the request.
      *
      * @param string $path
@@ -217,8 +236,12 @@ class Locator implements ResetAfterRequestInterface
     public function offered(string $path, string $format): bool
     {
         $key = $format . ' ' . $path;
+        if (!isset($this->offered[$key]) && $format === Settings::FIRST_FORMAT && $this->retired($path)) {
+            $this->offered[$key] = false;
+        }
         if (!isset($this->offered[$key])) {
             $copy = $this->stat($this->copyPath($path, $format));
+            $this->written[$key] = $copy['ctime'] ?? 0;
             $good = $copy !== null && $copy['size'] > 0;
             if ($good && !array_key_exists($path, $this->originals)) {
                 $this->originals[$path] = $this->stat($path)['mtime'] ?? null;
@@ -230,6 +253,22 @@ class Locator implements ResetAfterRequestInterface
     }
 
     /**
+     * Whether the quick copy of a picture only stood in and is not named any more.
+     *
+     * So it is when the best copy may be offered and was written longer ago than one wait.
+     *
+     * @param string $path
+     * @return bool
+     */
+    private function retired(string $path): bool
+    {
+        $this->standIn ??= $this->settings->standIn();
+        return $this->standIn && $this->offered($path, Settings::FORMATS[0])
+            && $this->written[Settings::FORMATS[0] . ' ' . $path]
+                <= $this->clock->now() - $this->settings->standInWait();
+    }
+
+    /**
      * What is at the path of a copy for an original with this modification time.
      *
      * `copy`, `marker` (an empty file: tried, no copy), or null when there is nothing or it is older
@@ -238,7 +277,7 @@ class Locator implements ResetAfterRequestInterface
      * @param string $path
      * @param string $format
      * @param int $mtime the original's modification time
-     * @return array{kind:string, size:int}|null
+     * @return array{kind:string, size:int, changed:int}|null `changed` is when the file was written
      */
     public function copyState(string $path, string $format, int $mtime): ?array
     {
@@ -246,7 +285,28 @@ class Locator implements ResetAfterRequestInterface
         if ($copy === null || $copy['mtime'] < $mtime) {
             return null;
         }
-        return ['kind' => $copy['size'] > 0 ? 'copy' : 'marker', 'size' => $copy['size']];
+        return ['kind' => $copy['size'] > 0 ? 'copy' : 'marker', 'size' => $copy['size'], 'changed' => $copy['ctime']];
+    }
+
+    /**
+     * Removes what is at the path of a copy; true when something was removed.
+     *
+     * @param string $path
+     * @param string $format
+     * @return bool
+     */
+    public function drop(string $path, string $format): bool
+    {
+        $copy = $this->copyPath($path, $format);
+        if ($this->stat($copy) === null) {
+            return false;
+        }
+        try {
+            $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)->delete($copy);
+        } catch (\Throwable $e) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -256,7 +316,7 @@ class Locator implements ResetAfterRequestInterface
      * directory gave: it is handed to the directory's driver as it is, which is one system call.
      *
      * @param string $path
-     * @return array{size:int, mtime:int}|null
+     * @return array{size:int, mtime:int, ctime:int}|null
      */
     public function stat(string $path): ?array
     {
@@ -273,7 +333,7 @@ class Locator implements ResetAfterRequestInterface
         if (((int) ($stat['mode'] ?? 0) & 0170000) !== 0100000) {
             return null;
         }
-        return ['size' => (int) $stat['size'], 'mtime' => (int) $stat['mtime']];
+        return ['size' => (int) $stat['size'], 'mtime' => (int) $stat['mtime'], 'ctime' => (int) ($stat['ctime'] ?? 0)];
     }
 
     /**

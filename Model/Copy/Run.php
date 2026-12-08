@@ -49,6 +49,13 @@ class Run
     private bool $first = false;
 
     /**
+     * Whether the quick format only stands in for the best one (Settings::standIn), for this run.
+     *
+     * @var bool
+     */
+    private bool $standIn = false;
+
+    /**
      * @param Settings $settings
      * @param Readiness $readiness
      * @param LockManagerInterface $lockManager
@@ -197,6 +204,7 @@ class Run
         $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
         $whole = $path === null;
+        $this->standIn = $this->settings->standIn();
         $this->first = $whole && $this->begin($formats, $totals);
         $last = $this->pass($path, $this->first ? [Settings::FIRST_FORMAT] : $formats, $deadline, $totals, $progress);
         if ($this->first && $this->through($totals)) {
@@ -290,7 +298,7 @@ class Run
         $idle = 0;
         foreach ($this->walker->pictures($path, $cursor) as $picture => $stat) {
             $totals['seen']++;
-            $jobs = $this->jobs($picture, $formats, $stat['mtime']);
+            $jobs = $this->jobs($picture, $formats, $stat['mtime'], $totals);
             if ($jobs === []) {
                 $last = $list === [] ? $picture : $last;
                 $idle++;
@@ -315,16 +323,31 @@ class Run
     /**
      * The copies a picture still needs: one job for every format without a good copy or a marker.
      *
+     * A picture that has its copy in the best format needs no stand-in: none is made. The one that
+     * is there is removed two waits after the best copy was written: after the first, pages do not
+     * name it any more (Locator::offered); after the second, no page the cache kept does.
+     *
      * @param string $picture
      * @param list<string> $formats
      * @param int $mtime the modification time of the picture
+     * @param array $totals `replaced` is counted up
      * @return list<array{path:string, format:string}>
      */
-    private function jobs(string $picture, array $formats, int $mtime): array
+    private function jobs(string $picture, array $formats, int $mtime, array &$totals): array
     {
         $jobs = [];
+        $best = $this->standIn ? $this->locator->copyState($picture, Settings::FORMATS[0], $mtime) : null;
         foreach ($formats as $format) {
-            if ($this->locator->copyState($picture, $format, $mtime) === null) {
+            if ($format === Settings::FIRST_FORMAT && ($best['kind'] ?? '') === 'copy') {
+                if ($best['changed'] <= $this->clock->now() - 2 * $this->settings->standInWait()
+                    && $this->locator->drop($picture, $format)) {
+                    $totals['replaced'] = ($totals['replaced'] ?? 0) + 1;
+                }
+                continue;
+            }
+            $state = $format === Settings::FORMATS[0] && $this->standIn
+                ? $best : $this->locator->copyState($picture, $format, $mtime);
+            if ($state === null) {
                 $jobs[] = ['path' => $picture, 'format' => $format];
             }
         }
