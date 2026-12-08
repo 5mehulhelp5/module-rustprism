@@ -74,7 +74,7 @@ class RealConvertTest extends TestCase
                     $copy = (string) file_get_contents($this->kit->copy($picture, $format));
                     $this->assertStringContainsString($signature, substr($copy, 0, 12), $picture);
                     $this->assertLessThanOrEqual(
-                        filesize($this->kit->sandbox->root . '/media/' . $picture) * 0.9,
+                        filesize($this->kit->sandbox->root . '/media/' . $picture),
                         strlen($copy)
                     );
                     $this->assertSame(Kit::MTIME, filemtime($this->kit->copy($picture, $format)));

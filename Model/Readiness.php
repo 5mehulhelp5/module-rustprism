@@ -27,6 +27,9 @@ class Readiness
      */
     public const OWNER_FILE = '.rustprism';
 
+    /** An empty file in the copy folder: the pass that makes the quick format alone came through. */
+    private const FIRST_PASS_FILE = '.first-pass';
+
     /** The rule markers are left under today: a copy is kept unless it is larger than its original. */
     private const MARKER_RULE = '2';
 
@@ -151,6 +154,35 @@ class Readiness
     {
         $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
             ->writeFile(Settings::COPY_FOLDER . '/' . self::OWNER_FILE, self::MARKER_RULE);
+    }
+
+    /**
+     * Whether the pass that makes the quick format alone has come through the whole media directory.
+     *
+     * True also when that cannot be read: the usual walk makes every format then.
+     *
+     * @return bool
+     */
+    public function firstPassDone(): bool
+    {
+        try {
+            return $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
+                ->isExist(Settings::COPY_FOLDER . '/' . self::FIRST_PASS_FILE);
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    /**
+     * Writes down that the pass with the quick format alone came through.
+     *
+     * @return void
+     * @throws \Magento\Framework\Exception\FileSystemException
+     */
+    public function noteFirstPass(): void
+    {
+        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
+            ->writeFile(Settings::COPY_FOLDER . '/' . self::FIRST_PASS_FILE, '');
     }
 
     /**

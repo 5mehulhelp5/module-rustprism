@@ -140,6 +140,36 @@ class RunTest extends TestCase
         );
     }
 
+    public function testWithBothFormatsEveryPictureGetsTheQuickOneFirst(): void
+    {
+        $pictures = $this->pictures(20);
+        $run = $this->kit->run([Settings::XML_PATH_FORMATS => 'avif,webp']);
+        $this->kit->clock->step = 4.0;
+        $states = function (string $format) use ($pictures): array {
+            return array_count_values(array_map(fn (string $p): string => $this->kit->state($p, $format), $pictures));
+        };
+        $flag = $this->kit->sandbox->root . '/media/optimized/.first-pass';
+
+        $first = $run->execute(10.0);
+
+        $this->assertTrue($first['left']);
+        $this->assertGreaterThan(0, $states('webp')['copy'] ?? 0);
+        $this->assertSame(20, $states('avif')['none'] ?? 0, 'no slow copy before every picture has its quick one');
+        $this->assertFileDoesNotExist($flag);
+
+        $runs = 0;
+        do {
+            $run->execute(10.0);
+            if (($states('webp')['copy'] ?? 0) < 20) {
+                $this->assertSame(20, $states('avif')['none'] ?? 0);
+            }
+            $done = ($states('avif')['copy'] ?? 0) === 20;
+        } while (!$done && ++$runs < 40);
+        $this->assertSame([20, 20], [$states('webp')['copy'], $states('avif')['copy']]);
+        $this->assertFileExists($flag);
+        $this->assertSame(0, $run->execute()['done'], 'afterwards nothing is left to do');
+    }
+
     public function testARunThatUsesUpItsBudgetIsContinuedByTheNextOne(): void
     {
         $pictures = $this->pictures(20);
@@ -152,7 +182,7 @@ class RunTest extends TestCase
         $this->assertTrue($first['left']);
         $this->assertSame(16, $first['done'], 'two lists fit the budget');
         $this->assertSame($pictures[15], $first['cursor']);
-        $this->assertSame(['path' => $pictures[15]], $this->kit->varFile(Run::CURSOR_FILE));
+        $this->assertSame(['path' => $pictures[15], 'first' => false], $this->kit->varFile(Run::CURSOR_FILE));
         $this->assertSame('none', $this->kit->state($pictures[16]));
 
         $this->kit->clock->step = 0.0;

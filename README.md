@@ -101,7 +101,8 @@ that updates keeps what it had set and gets the new defaults for the rest.
 Both formats are made by default: a browser takes the AVIF copy, which is about a third smaller,
 and one that cannot show AVIF takes the WebP. An AVIF copy takes about ten times the processor time
 of a WebP, so the first pass over a large catalog takes hours in the background (measured: 46,000 pictures,
-2.4 GB, both formats in 8 hours 11 minutes on a four-core server where the job uses two cores). A picture is offered in
+2.4 GB, both formats in 8 hours 11 minutes on a four-core server where the job uses two cores). The job makes the WebP copy of every picture first, so the whole
+shop is lighter within the first hour or so, and then adds the AVIF copies. A picture is offered in
 each format as soon as that copy exists. A shop that has run with WebP keeps those copies and gets
 the AVIF copies added. Set WebP alone to save that processor time. Clean the page cache after changing a setting of the five that begin with
 `rustprism/output`.

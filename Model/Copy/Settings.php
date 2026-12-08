@@ -27,6 +27,9 @@ class Settings
     /** Every format the program writes, in the order a page offers them: the smaller one first. */
     public const FORMATS = ['avif', 'webp'];
 
+    /** The format that is quick to make: with several formats set, every picture gets this one first. */
+    public const FIRST_FORMAT = 'webp';
+
     /** The media type a page states for a copy. */
     public const MIME = ['avif' => 'image/avif', 'webp' => 'image/webp'];
 

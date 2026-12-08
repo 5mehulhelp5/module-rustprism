@@ -230,6 +230,14 @@ AVIF pass over the real shop (450,000 pictures) was not measured; WebP alone too
 there. `rustprism/compression/formats` set to `webp` goes back to WebP
 alone.
 
+**WebP first, then AVIF (0.4.14).** With both formats set, the first walks over the media
+directory make the WebP copy alone. When such a walk has come through, an empty file
+`.first-pass` in the copy folder says so, and every later walk makes whatever is missing in both
+formats. A new shop therefore has a smaller copy of every picture after about a tenth of the
+whole time, instead of picture by picture over all of it; the whole time is the same. The WebP
+copies stay afterwards: a browser without AVIF takes them. Deleting the copy folder deletes the
+file too, so the order starts over.
+
 ### The product gallery (0.4.11, setting `rustprism/output/gallery`)
 
 The core gallery builds its pictures from data in the page: a list of items with the URLs `thumb`,

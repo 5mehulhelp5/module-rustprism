@@ -42,6 +42,13 @@ class Run
     private const LOOK_EVERY = 1000;
 
     /**
+     * Whether the walk at work is the one that makes the quick format alone.
+     *
+     * @var bool
+     */
+    private bool $first = false;
+
+    /**
      * @param Settings $settings
      * @param Readiness $readiness
      * @param LockManagerInterface $lockManager
@@ -190,17 +197,14 @@ class Run
         $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
         $whole = $path === null;
-        if ($whole && !$this->readiness->markersCurrent()) {
-            // markers of an older rule: those pictures are tried once more, from the start of the walk
-            $totals['retried'] = $this->walker->forget();
+        $this->first = $whole && $this->begin($formats, $totals);
+        $last = $this->pass($path, $this->first ? [Settings::FIRST_FORMAT] : $formats, $deadline, $totals, $progress);
+        if ($this->first && $this->through($totals)) {
+            $this->readiness->noteFirstPass();
             $this->varFile->delete(self::CURSOR_FILE);
-            $this->readiness->noteMarkerRule();
-        }
-        $cursor = $whole ? $this->cursor() : null;
-        $list = [];
-        $last = $this->convertWalk($path, $cursor, $formats, $deadline, $list, $totals, $progress);
-        if ($this->through($totals) && $list !== []) {
-            $this->flush($list, $deadline, $totals, $progress);
+            $this->first = false;
+            $totals['seen'] = 0;
+            $last = $this->pass($path, $formats, $deadline, $totals, $progress);
         }
         if ($whole && $this->through($totals)) {
             $this->varFile->delete(self::CURSOR_FILE);
@@ -212,6 +216,49 @@ class Run
         $totals['seconds'] = round((float) $totals['seconds'], 2);
         $totals['took'] = round($this->clock->now() - $start, 2);
         return $totals;
+    }
+
+    /**
+     * What a run of the whole directory settles before it walks; true for a walk with the quick format alone.
+     *
+     * Markers left under an older rule are removed once, so that those pictures are tried again from
+     * the start of the walk. With several formats the quick one is made alone first: every picture
+     * is smaller soon, and the slow format follows picture by picture in the walks after it.
+     *
+     * @param list<string> $formats
+     * @param array $totals `retried` is set when markers were removed
+     * @return bool
+     */
+    private function begin(array $formats, array &$totals): bool
+    {
+        if (!$this->readiness->markersCurrent()) {
+            $totals['retried'] = $this->walker->forget();
+            $this->varFile->delete(self::CURSOR_FILE);
+            $this->readiness->noteMarkerRule();
+        }
+        return count($formats) > 1 && in_array(Settings::FIRST_FORMAT, $formats, true)
+            && !$this->readiness->firstPassDone();
+    }
+
+    /**
+     * One walk from where the last one stopped, with the list that is left handed over at its end.
+     *
+     * @param string|null $path
+     * @param list<string> $formats
+     * @param float|null $deadline
+     * @param array $totals counted up
+     * @param callable|null $progress
+     * @return string|null the picture the walk has come to
+     */
+    private function pass(?string $path, array $formats, ?float $deadline, array &$totals, ?callable $progress): ?string
+    {
+        $list = [];
+        $cursor = $path === null ? $this->cursor() : null;
+        $last = $this->convertWalk($path, $cursor, $formats, $deadline, $list, $totals, $progress);
+        if ($this->through($totals) && $list !== []) {
+            $this->flush($list, $deadline, $totals, $progress);
+        }
+        return $last;
     }
 
     /**
@@ -412,8 +459,10 @@ class Run
      */
     private function cursor(): ?string
     {
-        $path = $this->varFile->read(self::CURSOR_FILE)['path'] ?? null;
-        return is_string($path) && $path !== '' ? $path : null;
+        $cursor = $this->varFile->read(self::CURSOR_FILE) ?? [];
+        $path = $cursor['path'] ?? null;
+        // a place of the other kind of walk says nothing about this one
+        return is_string($path) && $path !== '' && (bool) ($cursor['first'] ?? false) === $this->first ? $path : null;
     }
 
     /**
@@ -426,7 +475,7 @@ class Run
     private function keep(bool $whole, ?string $path): void
     {
         if ($whole && $path !== null) {
-            $this->varFile->write(self::CURSOR_FILE, ['path' => $path]);
+            $this->varFile->write(self::CURSOR_FILE, ['path' => $path, 'first' => $this->first]);
         }
     }
 }
