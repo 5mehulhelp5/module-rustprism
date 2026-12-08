@@ -12,7 +12,7 @@ and its own templates mark every product picture to load late, also the first on
 
 1. **Makes smaller copies.** A background job writes a WebP or AVIF copy of every JPEG and PNG
    under `pub/media` into a folder of its own (`pub/media/optimized`). A small Rust program does the
-   pixel work. Originals are never changed.
+   pixel work. Every copy that is smaller than its original is kept. Originals are never changed.
 2. **Offers the copies in storefront pages.** A picture that has a copy is wrapped in a `<picture>`
    element. The original stays the fallback, so a browser that cannot show the copy shows the
    picture as before. The product gallery of Magento gets the copies of its pictures as well.
@@ -100,8 +100,8 @@ that updates keeps what it had set and gets the new defaults for the rest.
 
 Both formats are made by default: a browser takes the AVIF copy, which is about a third smaller,
 and one that cannot show AVIF takes the WebP. An AVIF copy takes about ten times the processor time
-of a WebP, so the first pass over a large catalog takes hours in the background (estimated at half a
-day for 450,000 pictures on four cores; WebP alone took 55 minutes there). A picture is offered in
+of a WebP, so the first pass over a large catalog takes hours in the background (measured: 46,000 pictures,
+2.4 GB, both formats in 8 hours 11 minutes on a four-core server where the job uses two cores). A picture is offered in
 each format as soon as that copy exists. A shop that has run with WebP keeps those copies and gets
 the AVIF copies added. Set WebP alone to save that processor time. Clean the page cache after changing a setting of the five that begin with
 `rustprism/output`.

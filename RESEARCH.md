@@ -218,9 +218,16 @@ on disk and is not offered.
 and the WebP copy second, so a browser without AVIF still gets a smaller picture. A shop that ran
 with WebP keeps its copies; the background job adds the AVIF copies picture by picture, and a page
 offers each one from the moment it exists. The price is processor time, about eleven times that of
-WebP on the sample catalog, and the disk space of a second copy. The first AVIF pass over the real
-shop (450,000 pictures) was not measured: from the sample it is estimated at half a day on four
-cores, where WebP took 55 minutes. `rustprism/compression/formats` set to `webp` goes back to WebP
+WebP on the sample catalog, and the disk space of a second copy. A whole first pass with both
+formats was measured on a test shop (0.4.11, four cores, two threads for the job, cron every five
+minutes with its four-minute budget): 46,074 pictures, 2,358.5 MB, from the first copy to the last
+in 8 hours 11 minutes, none failed. 46,012 AVIF copies take 857.1 MB (64 % smaller than their
+originals); 45,522 WebP copies take 1,266.3 MB where their originals take 2,261.7 MB (44 %
+smaller). The speed followed the bytes, not the count: about 50 pictures a minute over the large
+pictures, and the last 23,000 small ones within an hour. The pictures left without a copy after
+the retry of 0.4.13 (62 for AVIF, 552 for WebP) are those whose copy would be larger. The first
+AVIF pass over the real shop (450,000 pictures) was not measured; WebP alone took 55 minutes
+there. `rustprism/compression/formats` set to `webp` goes back to WebP
 alone.
 
 ### The product gallery (0.4.11, setting `rustprism/output/gallery`)
@@ -674,7 +681,8 @@ switched off and the caches cleaned, the next page was still rewritten.
 - Lazy loading on a shop with no other extension that sets `loading` (unit tests only).
 - A product listing page for the width estimate.
 - The ARM build on a real shop (it is built and its tests pass).
-- AVIF over a whole real shop (only WebP ran there).
+- AVIF over a shop of several hundred thousand pictures (a whole pass over 46,000 is measured; see
+  the default of both formats).
 - For the resize part, what its section lists under "Not proven".
 - A JPEG cut exactly at a scan boundary is not detected as damaged.
 - Pure-noise pictures can use more memory than their weight (AVIF by up to a quarter).

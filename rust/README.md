@@ -40,7 +40,7 @@ One job is one copy:
 | `source`, `target` | required | absolute paths; the source is a regular file, the target folder must exist, and the target is not the source |
 | `format` | required | `avif` or `webp` |
 | `quality` | AVIF 65, WebP 80 | 1 to 100 |
-| `min_saving_percent` | 10 | 0 to 99: the copy is written only when it is at least this much smaller than the original file |
+| `min_saving_percent` | 10 | 0 to 99: the copy is written only when it is at least this much smaller than the original file (the module asks for 0: every copy that is not larger) |
 
 A copy has the size of its original. An AVIF is written at speed 6, 8 bits deep and marked as sRGB,
 its alpha channel at the colour quality; a WebP is lossy (the library's method 4) and stores an alpha
