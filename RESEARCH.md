@@ -663,8 +663,8 @@ page and engine, depending on what the engine loads late), none twice, none brok
 picture of the main content had its priority and the later ones loaded late. The pictures the
 gallery shows at first are plain images of the page there, so they are wrapped like any other.
 Not covered on such a storefront: pictures its scripts set later (the gallery after an option
-changed it, the lightbox), which stay originals. A change of the module's settings showed in pages
-only after the workers were started again, as with any setting in that mode.
+changed it, the lightbox), which stay originals. One thing seen and not looked into: after page output was
+switched off and the caches cleaned, the next page was still rewritten.
 
 ## Not tested
 
