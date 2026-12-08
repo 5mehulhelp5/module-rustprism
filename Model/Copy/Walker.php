@@ -202,6 +202,60 @@ class Walker
     }
 
     /**
+     * Removes every marker from the copy folder, so that those originals are tried again.
+     *
+     * @return int the markers removed
+     */
+    public function forget(): int
+    {
+        $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+        try {
+            if (!$media->isDirectory(Settings::COPY_FOLDER)) {
+                return 0;
+            }
+        } catch (\Throwable $e) {
+            return 0;
+        }
+        $removed = 0;
+        $this->forgetFolder($media, $this->root($media), Settings::COPY_FOLDER, 0, $removed);
+        return $removed;
+    }
+
+    /**
+     * Removes the markers of one folder of the copy folder and of the folders in it.
+     *
+     * @param WriteInterface $media
+     * @param string $root
+     * @param string $folder media-relative, inside the copy folder
+     * @param int $depth
+     * @param int $removed counted up
+     * @return void
+     */
+    private function forgetFolder(WriteInterface $media, string $root, string $folder, int $depth, int &$removed): void
+    {
+        $driver = $media->getDriver();
+        foreach ($this->entries($media, $folder) as $name) {
+            $path = $root . '/' . $folder . '/' . $name;
+            try {
+                $stat = $driver->stat($path);
+                $type = (int) $stat['mode'] & self::TYPE_MASK;
+                if ($type === self::TYPE_FOLDER) {
+                    if ($depth < self::MAX_DEPTH && $driver->getRealPath($path) === $path) {
+                        $this->forgetFolder($media, $root, $folder . '/' . $name, $depth + 1, $removed);
+                    }
+                } elseif ($type === self::TYPE_FILE && (int) $stat['size'] === 0
+                    && in_array(substr($name, (int) strrpos($name, '.') + 1), Settings::FORMATS, true)) {
+                    $driver->deleteFile($path);
+                    $removed++;
+                }
+            } catch (\Throwable $e) {
+                // what cannot be looked at or removed stays where it is
+                continue;
+            }
+        }
+    }
+
+    /**
      * Cleans one folder of the copy folder; true when nothing is left in it.
      *
      * The folder of the originals is read once and every copy is looked up in its names, so a copy

@@ -205,8 +205,9 @@ attribute on the image or on its container, or change the selector to `a img` or
 ### Fixed values
 
 WebP quality 80, AVIF quality 65, every copy kept that is not larger than its original (up to
-0.4.11 a copy had to be at least 10 % smaller; markers left by that rule stay until the copies are
-deleted), half the processor cores, four minutes per run. The qualities were measured (`rust/README.md`): a WebP at
+0.4.11 a copy had to be at least 10 % smaller; since 0.4.13 the first whole run after an update
+removes the markers left under that rule once, so those pictures are tried again), half the
+processor cores, four minutes per run. The qualities were measured (`rust/README.md`): a WebP at
 80 is about 0.43 of the bytes of a quality-85 JPEG, an AVIF at 65 about 0.29, and an AVIF takes about
 ten times the processor time of a WebP.
 

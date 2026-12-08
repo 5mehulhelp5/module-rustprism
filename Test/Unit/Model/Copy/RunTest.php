@@ -87,6 +87,25 @@ class RunTest extends TestCase
         $this->assertSame(Kit::MTIME + 60, filemtime($this->kit->copy('wysiwyg/notsmaller.png')));
     }
 
+    public function testMarkersOfAnOlderRuleAreTriedOnceMore(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+        $this->kit->picture('wysiwyg/b.jpg');
+        $this->kit->writeCopy('wysiwyg/a.jpg', 'webp', '');
+        $this->kit->writeCopy('wysiwyg/b.jpg', 'webp', 'a copy');
+        $owner = $this->kit->sandbox->root . '/media/optimized/.rustprism';
+        file_put_contents($owner, '');
+        $run = $this->kit->run();
+
+        $first = $run->execute();
+
+        $this->assertSame(1, $first['retried']);
+        $this->assertSame('copy', $this->kit->state('wysiwyg/a.jpg'), 'the marked picture was tried again');
+        $this->assertSame('a copy', file_get_contents($this->kit->copy('wysiwyg/b.jpg')), 'a copy stays');
+        $this->assertSame('2', file_get_contents($owner));
+        $this->assertArrayNotHasKey('retried', $run->execute(), 'once only');
+    }
+
     public function testAReplacedOriginalGetsANewCopy(): void
     {
         $this->kit->picture('wysiwyg/a.jpg');
@@ -190,7 +209,7 @@ class RunTest extends TestCase
     {
         $this->kit->picture('wysiwyg/a.jpg');
         $this->kit->writeCopy('wysiwyg/gone.jpg');
-        $this->kit->writeCopy('wysiwyg/gone.jpg', 'avif', '');
+        $this->kit->writeCopy('wysiwyg/gone.jpg', 'avif', 'copy');
 
         $result = $this->kit->run()->execute();
 

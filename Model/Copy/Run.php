@@ -190,6 +190,12 @@ class Run
         $totals = ['status' => 'ok', 'seen' => 0, 'done' => 0, 'skipped' => 0, 'failed' => 0, 'missing' => 0,
             'bytes_in' => 0, 'bytes_out' => 0, 'seconds' => 0.0, 'reasons' => [], 'removed' => 0, 'left' => false];
         $whole = $path === null;
+        if ($whole && !$this->readiness->markersCurrent()) {
+            // markers of an older rule: those pictures are tried once more, from the start of the walk
+            $totals['retried'] = $this->walker->forget();
+            $this->varFile->delete(self::CURSOR_FILE);
+            $this->readiness->noteMarkerRule();
+        }
         $cursor = $whole ? $this->cursor() : null;
         $list = [];
         $last = $this->convertWalk($path, $cursor, $formats, $deadline, $list, $totals, $progress);

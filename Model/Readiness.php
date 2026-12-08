@@ -21,8 +21,14 @@ class Readiness
     /** Where the shop keeps its media files: 0 for the file system, 1 for the database. */
     private const XML_PATH_MEDIA_STORAGE = 'system/media_storage_configuration/media_storage';
 
-    /** An empty file in the copy folder that says the folder is this module's. */
+    /**
+     * A file in the copy folder that says the folder is this module's. Its content names the rule
+     * its markers were left under; empty for a folder from before 0.4.13.
+     */
     public const OWNER_FILE = '.rustprism';
+
+    /** The rule markers are left under today: a copy is kept unless it is larger than its original. */
+    private const MARKER_RULE = '2';
 
     /** The name the copy folder had before; such a folder is renamed once. */
     private const FORMER_FOLDER = 'rustprism';
@@ -116,6 +122,35 @@ class Readiness
             );
         }
         $media->writeFile($folder . '/' . self::OWNER_FILE, '');
+    }
+
+    /**
+     * Whether the markers of the copy folder were left under today's rule.
+     *
+     * True also when that cannot be read: nothing is done on a guess.
+     *
+     * @return bool
+     */
+    public function markersCurrent(): bool
+    {
+        try {
+            $media = $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA);
+            return trim($media->readFile(Settings::COPY_FOLDER . '/' . self::OWNER_FILE)) === self::MARKER_RULE;
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+
+    /**
+     * Writes down that the markers of the copy folder are of today's rule.
+     *
+     * @return void
+     * @throws \Magento\Framework\Exception\FileSystemException
+     */
+    public function noteMarkerRule(): void
+    {
+        $this->filesystem->getDirectoryWrite(DirectoryList::MEDIA)
+            ->writeFile(Settings::COPY_FOLDER . '/' . self::OWNER_FILE, self::MARKER_RULE);
     }
 
     /**
