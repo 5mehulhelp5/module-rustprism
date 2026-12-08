@@ -7,6 +7,7 @@ use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
 use Storeframe\Rustprism\Model\Copy\Settings;
 use Storeframe\Rustprism\Model\Html\Backgrounds;
+use Storeframe\Rustprism\Model\Html\GalleryData;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Html\Preloads;
 use Storeframe\Rustprism\Model\Html\TagScanner;
@@ -45,7 +46,7 @@ class ImgRewriterTest extends TestCase
     {
         $locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem());
         return new ImgRewriter(new TagScanner(), $locator, Shop::settings($settings), new Preloads($locator),
-            new Backgrounds($locator));
+            new Backgrounds($locator), new GalleryData($locator));
     }
 
     /**
@@ -668,5 +669,111 @@ class ImgRewriterTest extends TestCase
         $out = $on->rewrite($page);
         $this->assertSame($this->page('<img width="3" height="2" src="/media/wysiwyg/s.png" alt="a">' . $stay), $out);
         $this->assertSame($out, $on->rewrite($out), 'a second pass changes nothing');
+    }
+
+    /**
+     * A product page: the gallery's placeholder picture and the data its script is started with.
+     *
+     * @param string $data the gallery items as JSON
+     * @param string $before what stands in front of the placeholder
+     * @return string
+     */
+    private function productPage(string $data, string $before = ''): string
+    {
+        return $this->page('<main>' . $before . '<div class="gallery-placeholder" data-gallery-role="gallery-placeholder">'
+            . '<img alt="main product photo" class="gallery-placeholder__image" src="/media/catalog/product/cache/h1/a/b/ab.jpg"'
+            . ' width="700" height="700"></div><script type="text/x-magento-init">{"[data-gallery-role=gallery-placeholder]":'
+            . '{"mage/gallery/gallery":{"data":' . $data . ',"options":{"nav":"thumbs"}}}}</script></main>');
+    }
+
+    public function testTheGalleryGetsMarksForItsCopiesAndItsPlaceholderIsAPictureLikeAnyOther(): void
+    {
+        $this->done('webp', 'catalog/product/cache/h1/a/b/ab.jpg', 'catalog/product/cache/h2/a/b/ab.jpg');
+        $this->done('avif', 'catalog/product/cache/h1/a/b/ab.jpg');
+        $this->sandbox->media('catalog/product/cache/h3/a/b/ab.jpg', 'an original', 1000);
+        $data = '[{"thumb":"\/media\/catalog\/product\/cache\/h2\/a\/b\/ab.jpg","img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg",'
+            . '"full":"\/media\/catalog\/product\/cache\/h3\/a\/b\/ab.jpg","caption":"a \"quoted\" name","isMain":true}]';
+        $on = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp', Settings::XML_PATH_GALLERY => true]);
+
+        $out = $on->rewrite($this->productPage($data));
+
+        $this->assertStringContainsString('"thumb":"\/media\/catalog\/product\/cache\/h2\/a\/b\/ab.jpg#rp=w,7"', $out);
+        $this->assertStringContainsString('"img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg#rp=aw,7"', $out);
+        $this->assertStringContainsString('"full":"\/media\/catalog\/product\/cache\/h3\/a\/b\/ab.jpg","caption"', $out);
+        $this->assertStringContainsString('"caption":"a \"quoted\" name","isMain":true', $out, 'nothing else of the data changes');
+        $this->assertSame(1, substr_count($out, GalleryData::PROBE));
+        $this->assertStringContainsString(GalleryData::PROBE . '<script type="text/x-magento-init">', $out);
+        $this->assertStringContainsString(
+            '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/catalog/product/cache/h1/a/b/ab.jpg.avif">'
+            . '<source type="image/webp" srcset="/media/optimized/catalog/product/cache/h1/a/b/ab.jpg.webp">'
+            . '<img alt="main product photo" class="gallery-placeholder__image"',
+            $out
+        );
+        $this->assertSame($out, $on->rewrite($out), 'a second pass changes nothing');
+        $this->assertSame(7, strlen('/media/'), 'the number in a mark is the length of the URL up to the media directory');
+    }
+
+    public function testWithTheGallerySettingOffAProductPageStaysAsItWas(): void
+    {
+        $this->done('webp', 'catalog/product/cache/h1/a/b/ab.jpg');
+        $page = $this->productPage('[{"img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg"}]');
+
+        $this->assertSame($page, $this->rewriter()->rewrite($page));
+        $this->assertSame($page, $this->rewriter([Settings::XML_PATH_GALLERY => false])->rewrite($page));
+    }
+
+    public function testTheGalleryPlaceholderIsLoadedFirst(): void
+    {
+        $this->done('webp', 'catalog/product/cache/h1/a/b/ab.jpg');
+        $on = $this->rewriter([Settings::XML_PATH_GALLERY => true, Settings::XML_PATH_PRIORITY => true,
+            Settings::XML_PATH_LAZY => true]);
+
+        $out = $on->rewrite($this->productPage('[{"img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg"}]'));
+
+        $this->assertStringContainsString('<img fetchpriority="high" alt="main product photo" class="gallery-placeholder__image"', $out);
+        $off = $this->rewriter([Settings::XML_PATH_PRIORITY => true, Settings::XML_PATH_LAZY => true])
+            ->rewrite($this->productPage('[]'));
+        $this->assertStringNotContainsString('fetchpriority', $off, 'without the gallery setting the placeholder is left alone');
+    }
+
+    public function testOnlyGalleryItemsInDataScriptsAreMarked(): void
+    {
+        $this->done('webp', 'wysiwyg/a.jpg');
+        $this->sandbox->media('wysiwyg/none.jpg', 'an original', 1000);
+        $on = $this->rewriter([Settings::XML_PATH_GALLERY => true]);
+        $stay = [
+            '<script type="text/x-magento-init">{"*":{"x":{"image":"\/media\/wysiwyg\/a.jpg"}}}</script>',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/none.jpg"}}}</script>',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/a.jpg?v=2"}}}</script>',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":"https:\/\/other.example\/media\/wysiwyg\/a.jpg"}}}</script>',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/a.jpg#rp=w,7"}}}</script>',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":["\/media\/wysiwyg\/a.jpg"]}}}</script>',
+            '<script>var data = {"img":"\/media\/wysiwyg\/a.jpg"};</script>',
+            '<script type="application/json">{"img":"\/media\/wysiwyg\/a.jpg"}</script>',
+            '<div data-rustprism-skip><script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/a.jpg"}}}</script></div>',
+            '<!-- <script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/a.jpg"}}}</script> -->',
+            '<script type="text/x-magento-init">{"*":{"x":{"img":"\/media\/wysiwyg\/a.jpg"}}}',
+        ];
+        foreach ($stay as $body) {
+            $page = $this->page($body . '<img src="/static/x.png">');
+            $this->assertSame($page, $on->rewrite($page), $body);
+        }
+        $page = $this->page('<script type="text/x-magento-init">{"*":{"x":{"images":{"7":[{"thumb":"/media/wysiwyg/a.jpg",'
+            . ' "img" : "https://shop.test/media/wysiwyg/a.jpg"}]}}}}</script><img src="/static/x.png">');
+        $out = $on->rewrite($page);
+        $this->assertStringContainsString('"thumb":"/media/wysiwyg/a.jpg#rp=w,7"', $out, 'the items an option brings');
+        $this->assertStringContainsString('"img" : "https://shop.test/media/wysiwyg/a.jpg#rp=w,24"', $out);
+    }
+
+    public function testTheGalleryScriptKnowsTheMarkAndTheCopyFolder(): void
+    {
+        $script = (string) file_get_contents(dirname(__DIR__, 4) . '/view/frontend/web/js/gallery-copies.js');
+        $this->assertStringContainsString("COPY_FOLDER = '" . Settings::COPY_FOLDER . "/'", $script);
+        $this->assertStringContainsString('/' . GalleryData::MARK . '([aw]{1,2}),(\d+)$/', $script);
+        $this->assertStringContainsString('picture[data-rustprism-probe] > img', $script);
+        $this->assertStringContainsString('<picture data-rustprism-probe hidden>', GalleryData::PROBE);
+        $config = (string) file_get_contents(dirname(__DIR__, 4) . '/view/frontend/requirejs-config.js');
+        $this->assertStringContainsString("'mage/gallery/gallery'", $config);
+        $this->assertStringContainsString("'Storeframe_Rustprism/js/gallery-copies': true", $config);
     }
 }

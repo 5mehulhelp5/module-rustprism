@@ -60,8 +60,9 @@ class ImgRewriter
 
     /**
      * An element with one of these is a container whose pictures are left alone: the roles of the
-     * core gallery widget, whose script builds the gallery from its own data and loads the original
-     * (a wrapped placeholder would make the browser load a copy and the original), and the opt-out.
+     * core gallery widget, whose script builds the gallery from its own data (only the picture it
+     * shows before the script starts is treated as a picture of the page, and only while the gallery
+     * is offered copies: Model/Html/GalleryData), and the opt-out.
      */
     public const CONTAINER_ATTRIBUTES = ['data-gallery-role', self::OPT_OUT];
 
@@ -74,18 +75,25 @@ class ImgRewriter
     private const SPACE = " \t\n\r\f";
 
     /**
+     * @var bool whether the gallery of the page being rewritten is offered copies
+     */
+    private bool $gallery = false;
+
+    /**
      * @param TagScanner $scanner
      * @param Locator $locator
      * @param Settings $settings
      * @param Preloads $preloads
      * @param Backgrounds $backgrounds
+     * @param GalleryData $galleryData
      */
     public function __construct(
         private readonly TagScanner $scanner,
         private readonly Locator $locator,
         private readonly Settings $settings,
         private readonly Preloads $preloads,
-        private readonly Backgrounds $backgrounds
+        private readonly Backgrounds $backgrounds,
+        private readonly GalleryData $galleryData
     ) {
     }
 
@@ -104,14 +112,39 @@ class ImgRewriter
         }
         $lazy = $this->settings->lazyEnabled();
         $priority = $this->settings->priorityEnabled();
-        $names = $formats !== [] && $this->settings->backgroundsEnabled() ? ['style'] : [];
-        $tags = $this->scanner->scan($html, ['img', 'link', 'main', ...$names], self::CONTAINER_ATTRIBUTES);
+        $this->gallery = $formats !== [] && $this->settings->galleryEnabled()
+            && stripos($html, GalleryData::DATA_SCRIPT) !== false;
+        $tags = $this->scanner->scan($html, $this->names($formats), self::CONTAINER_ATTRIBUTES);
         $moved = $this->preloads->moved($html, $tags, $formats, fn (array $tag): ?array => $this->picture($tag, []));
         $preloaded = $this->preloads->named($tags, $moved);
         $hints = $this->hints($tags, $lazy, $priority && $preloaded === [] && $moved === []);
         $hints = $this->settings->dimensionsEnabled() ? $this->sized($tags, $hints) : $hints;
-        $moved += $this->styles($html, $tags, $formats, $preloaded);
+        $moved += $this->backgrounds->styles($html, $tags, $formats, $preloaded);
+        if ($this->gallery) {
+            $moved += $this->galleryData->scripts($html, $tags, $formats);
+        }
         return $this->changed($html, $tags, $formats, $preloaded, $hints, $moved);
+    }
+
+    /**
+     * The tags of a page that are looked at.
+     *
+     * Images, preloads and the start of the main content always, style elements while backgrounds
+     * get copies, scripts while the gallery does.
+     *
+     * @param list<string> $formats
+     * @return list<string>
+     */
+    private function names(array $formats): array
+    {
+        $names = ['img', 'link', 'main'];
+        if ($formats !== [] && $this->settings->backgroundsEnabled()) {
+            $names[] = 'style';
+        }
+        if ($this->gallery) {
+            $names[] = 'script';
+        }
+        return $names;
     }
 
     /**
@@ -153,40 +186,6 @@ class ImgRewriter
             $from = $tag['end'];
         }
         return $pieces === [] ? $html : implode('', $pieces) . substr($html, $from);
-    }
-
-    /**
-     * The style elements of a page that offer copies of background pictures: start tag and new text.
-     *
-     * A style element that states a type other than CSS, that is written in a doubtful way or that
-     * stands in a container is left alone.
-     *
-     * @param string $html
-     * @param list<array<string,mixed>> $tags every style tag that changes gets `until`, where its text ends
-     * @param list<string> $formats
-     * @param array<string,true> $preloaded
-     * @return array<int, string>
-     */
-    private function styles(string $html, array &$tags, array $formats, array $preloaded): array
-    {
-        $changed = [];
-        foreach ($tags as $index => $tag) {
-            $type = strtolower(trim($tag['attributes']['type'] ?? 'text/css', self::SPACE));
-            if ($tag['name'] !== 'style' || $tag['doubtful'] || $tag['inContainer'] || $type !== 'text/css') {
-                continue;
-            }
-            $until = stripos($html, '</style', $tag['end']);
-            if ($until === false) {
-                continue;
-            }
-            $css = substr($html, $tag['end'], $until - $tag['end']);
-            $offered = $this->backgrounds->offered($css, $formats, $preloaded);
-            if ($offered !== $css) {
-                $changed[$index] = substr($html, $tag['start'], $tag['end'] - $tag['start']) . $offered;
-                $tags[$index]['until'] = $until;
-            }
-        }
-        return $changed;
     }
 
     /**
@@ -399,7 +398,7 @@ class ImgRewriter
      */
     private function scripted(array $tag): bool
     {
-        if ($tag['inContainer'] || $tag['doubtful']) {
+        if ($tag['doubtful'] || ($tag['inContainer'] && !($this->gallery && $this->galleryData->placeholder($tag)))) {
             return true;
         }
         $attributes = $tag['attributes'];

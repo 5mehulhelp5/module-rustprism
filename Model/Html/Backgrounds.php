@@ -41,6 +41,40 @@ class Backgrounds
     }
 
     /**
+     * The style elements of a page that offer copies of background pictures: start tag and new text.
+     *
+     * A style element that states a type other than CSS, that is written in a doubtful way or that
+     * stands in a container is left alone.
+     *
+     * @param string $html
+     * @param list<array<string,mixed>> $tags every style tag that changes gets `until`, where its text ends
+     * @param list<string> $formats
+     * @param array<string,true> $preloaded
+     * @return array<int, string>
+     */
+    public function styles(string $html, array &$tags, array $formats, array $preloaded): array
+    {
+        $changed = [];
+        foreach ($tags as $index => $tag) {
+            $type = strtolower(trim($tag['attributes']['type'] ?? 'text/css', " \t\n\r\f"));
+            if ($tag['name'] !== 'style' || $tag['doubtful'] || $tag['inContainer'] || $type !== 'text/css') {
+                continue;
+            }
+            $until = stripos($html, '</style', $tag['end']);
+            if ($until === false) {
+                continue;
+            }
+            $css = substr($html, $tag['end'], $until - $tag['end']);
+            $offered = $this->offered($css, $formats, $preloaded);
+            if ($offered !== $css) {
+                $changed[$index] = substr($html, $tag['start'], $tag['end'] - $tag['start']) . $offered;
+                $tags[$index]['until'] = $until;
+            }
+        }
+        return $changed;
+    }
+
+    /**
      * The text of a `<style>` element with the copies of its background pictures offered.
      *
      * @param string $css

@@ -22,6 +22,7 @@ class Settings
     public const XML_PATH_PRIORITY = 'rustprism/output/priority';
     public const XML_PATH_BACKGROUNDS = 'rustprism/output/backgrounds';
     public const XML_PATH_DIMENSIONS = 'rustprism/output/dimensions';
+    public const XML_PATH_GALLERY = 'rustprism/output/gallery';
 
     /** Every format the program writes, in the order a page offers them: the smaller one first. */
     public const FORMATS = ['avif', 'webp'];
@@ -108,6 +109,16 @@ class Settings
     public function backgroundsEnabled(): bool
     {
         return $this->scopeConfig->isSetFlag(self::XML_PATH_BACKGROUNDS, ScopeInterface::SCOPE_STORE);
+    }
+
+    /**
+     * Whether the product gallery of a page of the request's store is offered the copies of its pictures.
+     *
+     * @return bool
+     */
+    public function galleryEnabled(): bool
+    {
+        return $this->scopeConfig->isSetFlag(self::XML_PATH_GALLERY, ScopeInterface::SCOPE_STORE);
     }
 
     /**

@@ -29,7 +29,7 @@ class ConfigFilesTest extends TestCase
         return $xml;
     }
 
-    public function testThereAreExactlyEightSettingsAndAllButResizeAndDimensionsAreOnByDefault(): void
+    public function testThereAreExactlyNineSettingsAndAllButDimensionsAreOnByDefault(): void
     {
         $defaults = $this->xml('etc/config.xml')->default->rustprism;
         $paths = [];
@@ -47,6 +47,7 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_BACKGROUNDS => '1',
             Settings::XML_PATH_LAZY => '1',
             Settings::XML_PATH_PRIORITY => '1',
+            Settings::XML_PATH_GALLERY => '1',
             Settings::XML_PATH_DIMENSIONS => '0',
         ], $paths);
     }
@@ -66,6 +67,7 @@ class ConfigFilesTest extends TestCase
             Settings::XML_PATH_BACKGROUNDS => ['1', '1', '1'],
             Settings::XML_PATH_LAZY => ['1', '1', '1'],
             Settings::XML_PATH_PRIORITY => ['1', '1', '1'],
+            Settings::XML_PATH_GALLERY => ['1', '1', '1'],
             Settings::XML_PATH_DIMENSIONS => ['1', '1', '1'],
             Gate::XML_PATH_ENABLED => ['1', '0', '0'],
         ], $fields, 'making copies and resizing are set shop-wide, page output per website or store');
@@ -173,7 +175,8 @@ class ConfigFilesTest extends TestCase
 
         $this->assertSame(Settings::XML_PATH_OUTPUT_ENABLED, (string) $block['ifconfig']);
         $this->assertSame('Storeframe_Rustprism::picture.phtml', (string) $block['template']);
-        $this->assertStringContainsString("'picture[data-rustprism]{display:contents}'", $template);
+        $this->assertStringContainsString('picture[data-rustprism]{display:contents}', $template);
+        $this->assertStringContainsString('picture[data-rustprism-probe]{display:none}', $template);
         $this->assertStringContainsString("Storeframe_Rustprism::js/picture-sources.js", $template);
         $this->assertStringContainsString(
             '$secureRenderer->renderTag(',

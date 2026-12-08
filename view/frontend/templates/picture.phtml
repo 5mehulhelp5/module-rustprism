@@ -2,7 +2,8 @@
 /**
  * What pages with offered copies need besides the markup, printed only while page output is on:
  * the rule that keeps a picture element made by this module out of the layout, so that the image
- * inside is laid out as before, and the script that hands a picture back to its image when other
+ * inside is laid out as before, the rule that hides the picture the gallery's script reads the
+ * browser's choice of format from, and the script that hands a picture back to its image when other
  * code changes it (web/js/picture-sources.js).
  */
 declare(strict_types=1);
@@ -10,7 +11,12 @@ declare(strict_types=1);
 /** @var \Magento\Framework\View\Element\Template $block */
 /** @var \Magento\Framework\View\Helper\SecureHtmlRenderer $secureRenderer */
 ?>
-<?= /* @noEscape */ $secureRenderer->renderTag('style', [], 'picture[data-rustprism]{display:contents}', false) ?>
+<?= /* @noEscape */ $secureRenderer->renderTag(
+    'style',
+    [],
+    'picture[data-rustprism]{display:contents}picture[data-rustprism-probe]{display:none}',
+    false
+) ?>
 
 <?= /* @noEscape */ $secureRenderer->renderTag(
     'script',

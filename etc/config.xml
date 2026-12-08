@@ -15,6 +15,7 @@
                 <backgrounds>1</backgrounds>
                 <lazy>1</lazy>
                 <priority>1</priority>
+                <gallery>1</gallery>
                 <dimensions>0</dimensions>
             </output>
         </rustprism>

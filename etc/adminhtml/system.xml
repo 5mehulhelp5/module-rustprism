@@ -21,7 +21,10 @@
                     <label>Formats of the copies</label>
                     <source_model>Storeframe\Rustprism\Model\Config\Source\Formats</source_model>
                     <config_path>rustprism/compression/formats</config_path>
-                    <comment>AVIF copies are smaller and take about ten times the processor time of WebP. With both, a browser gets AVIF and one that cannot show it gets WebP.</comment>
+                    <comment>
+                        AVIF copies are smaller and take about ten times the processor time of WebP. With both,
+                        a browser gets AVIF and one that cannot show it gets WebP.
+                    </comment>
                 </field>
                 <field id="output_enabled" translate="label comment" type="select" sortOrder="30"
                        showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
@@ -62,6 +65,17 @@
                     <comment>
                         The first large picture of the main content is loaded with high priority, unless the
                         page already gives a picture priority or preloads one. Works without copies.
+                    </comment>
+                </field>
+                <field id="output_gallery" translate="label comment" type="select" sortOrder="37"
+                       showInDefault="1" showInWebsite="1" showInStore="1" canRestore="1">
+                    <label>Offer the copies in the product gallery</label>
+                    <source_model>Magento\Config\Model\Config\Source\Yesno</source_model>
+                    <config_path>rustprism/output/gallery</config_path>
+                    <comment>
+                        The product gallery loads the copies of its pictures, and the picture shown before
+                        the gallery starts is offered its copy like any other. Needs "Offer the copies in
+                        storefront pages". For the gallery of Magento itself.
                     </comment>
                 </field>
                 <field id="output_dimensions" translate="label comment" type="select" sortOrder="60"
