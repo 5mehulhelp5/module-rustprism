@@ -1,22 +1,27 @@
 [package]
 name = "rustprism"
-version = "0.2.1"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.99"
 publish = false
-description = "AVIF and WebP copies of pictures, written from a job list"
+description = "AVIF and WebP copies of pictures and resized catalog pictures, written from a job list"
 license = "OSL-3.0"
 repository = "https://github.com/Storeframe/module-rustprism"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
-# The libjpeg-family decoder, compiled into the binary.
+# The libjpeg-family decoder and encoder, compiled into the binary. Only its libjpeg-compatible
+# encoder settings are used.
 mozjpeg = "0.10"
 # The type of that library's error handling, to stop at its warnings; the features are mozjpeg's.
 mozjpeg-sys = { version = "2.2", default-features = false }
+# The checksums of the PNG chunks written.
+crc32fast = "1"
 # The flag that opens an original without waiting.
 libc = "0.2"
-# Unpacks the colour profile a PNG carries.
+# Unpacks the colour profile a PNG carries, and packs a drawn PNG as the zlib library does, which the
+# adapter's PNG encoder uses: the default implementation of this crate writes highly repetitive
+# pictures about a fifth larger.
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 # The AVIF encoder, without its own thread pool: one encoder thread per job, the jobs side by side.
 ravif = { version = "0.12", default-features = false, features = ["asm"] }
@@ -33,8 +38,6 @@ serde_json = "1"
 # that share no code with the encoders.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 avif-decode = { version = "3", default-features = false }
-# The checksum of a PNG header a test rewrites.
-crc32fast = "1"
 
 [lints.rust]
 unsafe_code = "forbid"
