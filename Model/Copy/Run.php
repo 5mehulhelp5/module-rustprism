@@ -338,11 +338,7 @@ class Run
         $jobs = [];
         $best = $this->standIn ? $this->locator->copyState($picture, Settings::FORMATS[0], $mtime) : null;
         foreach ($formats as $format) {
-            if ($format === Settings::FIRST_FORMAT && ($best['kind'] ?? '') === 'copy') {
-                if ($best['changed'] <= $this->clock->now() - $this->settings->standInWait()
-                    && $this->locator->drop($picture, $format)) {
-                    $totals['replaced'] = ($totals['replaced'] ?? 0) + 1;
-                }
+            if ($format === Settings::FIRST_FORMAT && $this->standIn && $this->standsBack($picture, $best, $totals)) {
                 continue;
             }
             $state = $format === Settings::FORMATS[0] && $this->standIn
@@ -352,6 +348,32 @@ class Run
             }
         }
         return $jobs;
+    }
+
+    /**
+     * Whether the quick copy of a picture is left out of this walk, because the best one takes its place.
+     *
+     * After the first walk a picture without a best copy gets that one alone; the quick one follows
+     * only when the best turned out not smaller. A quick copy is removed a wait after the best one.
+     *
+     * @param string $picture
+     * @param array|null $best state of the best copy
+     * @param array $totals `replaced` counts the quick copies removed
+     * @return bool
+     */
+    private function standsBack(string $picture, ?array $best, array &$totals): bool
+    {
+        if ($best === null) {
+            return !$this->first;
+        }
+        if ($best['kind'] !== 'copy') {
+            return false;
+        }
+        if ($best['changed'] <= $this->clock->now() - $this->settings->standInWait()
+            && $this->locator->drop($picture, Settings::FIRST_FORMAT)) {
+            $totals['replaced'] = ($totals['replaced'] ?? 0) + 1;
+        }
+        return true;
     }
 
     /**

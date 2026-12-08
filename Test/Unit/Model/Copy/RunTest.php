@@ -170,6 +170,19 @@ class RunTest extends TestCase
         $this->assertSame(0, $run->execute()['done'], 'afterwards nothing is left to do');
     }
 
+    public function testAPictureAddedAfterTheFirstWalkGetsTheBestCopyAlone(): void
+    {
+        $this->kit->picture('wysiwyg/a.jpg');
+        $run = $this->kit->run([Settings::XML_PATH_FORMATS => 'avif,webp']);
+        $run->execute();
+        $this->kit->picture('wysiwyg/new.jpg');
+        $run->execute();
+        $this->assertSame(
+            ['copy', 'none'],
+            [$this->kit->state('wysiwyg/new.jpg', 'avif'), $this->kit->state('wysiwyg/new.jpg')]
+        );
+    }
+
     public function testTheQuickCopyIsRemovedADayAfterTheBestCopyAndNotMadeAgain(): void
     {
         $this->kit->picture('wysiwyg/a.jpg');

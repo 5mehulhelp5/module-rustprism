@@ -254,7 +254,9 @@ and was simplified. A picture without a good AVIF copy (a marker: the copy
 would be larger, or the picture is not converted) keeps its WebP. A browser without AVIF then
 gets the original; that was chosen for the disk space, about half of the originals' bytes as WebP
 on the measured shop. In the status, a picture with its AVIF copy does not count as waiting for a
-WebP. With the formats value set to `webp` alone nothing is retired. Not proven on a shop yet: the
+WebP. A picture added after the first walk gets the AVIF copy alone (0.4.18); before that it got a
+WebP in the same run that nothing named and that was removed a day later. Its WebP is made in the
+walk after, and only when the AVIF copy turned out not smaller. With the formats value set to `webp` alone nothing is retired. Not proven on a shop yet: the
 removal itself, which starts a day after the AVIF copies (unit tests only).
 
 ### The product gallery (0.4.11, setting `rustprism/output/gallery`)

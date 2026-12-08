@@ -108,7 +108,8 @@ one as soon as it exists. The WebP only stands in. Once a picture has its AVIF c
 that alone; a day later the WebP file is removed, so no page the cache kept still asks for it (a
 page cache set to keep pages longer than a day sets that wait instead). A browser that
 cannot show AVIF, a few percent of visitors on old versions, then gets the original picture. A
-picture whose AVIF copy would be larger than the original keeps its WebP. There is no format to
+picture whose AVIF copy would be larger than the original keeps its WebP. A picture added later
+gets its AVIF copy directly, with the next run of the job. There is no format to
 choose. Clean the page cache after changing a setting of the five that begin with
 `rustprism/output`.
 
