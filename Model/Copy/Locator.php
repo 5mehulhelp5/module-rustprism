@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Model\Copy;
 
-use Storeframe\Rustprism\Model\Clock;
 use Magento\Framework\App\Filesystem\DirectoryList;
 use Magento\Framework\Filesystem;
 use Magento\Framework\Filesystem\DriverInterface;
@@ -65,11 +64,6 @@ class Locator implements ResetAfterRequestInterface
     private array $originals = [];
 
     /**
-     * @var array<string, int> when a copy looked at for this request was written, by format and path
-     */
-    private array $written = [];
-
-    /**
      * @var bool|null whether the quick format only stands in, once asked for this request
      */
     private ?bool $standIn = null;
@@ -88,13 +82,11 @@ class Locator implements ResetAfterRequestInterface
      * @param StoreManagerInterface $storeManager
      * @param Filesystem $filesystem
      * @param Settings $settings
-     * @param Clock $clock
      */
     public function __construct(
         private readonly StoreManagerInterface $storeManager,
         private readonly Filesystem $filesystem,
-        private readonly Settings $settings,
-        private readonly Clock $clock
+        private readonly Settings $settings
     ) {
     }
 
@@ -107,7 +99,6 @@ class Locator implements ResetAfterRequestInterface
         $this->offered = [];
         $this->originals = [];
         $this->standIn = null;
-        $this->written = [];
     }
 
     /**
@@ -225,8 +216,8 @@ class Locator implements ResetAfterRequestInterface
      * Whether a page may offer the copy of a picture.
      *
      * It may when the file is there, has content and is not older than the original. The quick format
-     * that only stands in (Settings::standIn) may not any more when the best copy was written longer
-     * ago than Settings::standInWait: a wait later the background job removes it. One look at the
+     * that only stands in (Settings::standIn) may not once the best copy may: the background job
+     * removes it after Settings::standInWait. One look at the
      * copy, and one at the original when there is a copy; both are remembered for the request.
      *
      * @param string $path
@@ -241,7 +232,6 @@ class Locator implements ResetAfterRequestInterface
         }
         if (!isset($this->offered[$key])) {
             $copy = $this->stat($this->copyPath($path, $format));
-            $this->written[$key] = $copy['ctime'] ?? 0;
             $good = $copy !== null && $copy['size'] > 0;
             if ($good && !array_key_exists($path, $this->originals)) {
                 $this->originals[$path] = $this->stat($path)['mtime'] ?? null;
@@ -255,7 +245,7 @@ class Locator implements ResetAfterRequestInterface
     /**
      * Whether the quick copy of a picture only stood in and is not named any more.
      *
-     * So it is when the best copy may be offered and was written longer ago than one wait.
+     * So it is from the moment the best copy may be offered.
      *
      * @param string $path
      * @return bool
@@ -263,9 +253,7 @@ class Locator implements ResetAfterRequestInterface
     private function retired(string $path): bool
     {
         $this->standIn ??= $this->settings->standIn();
-        return $this->standIn && $this->offered($path, Settings::FORMATS[0])
-            && $this->written[Settings::FORMATS[0] . ' ' . $path]
-                <= $this->clock->now() - $this->settings->standInWait();
+        return $this->standIn && $this->offered($path, Settings::FORMATS[0]);
     }
 
     /**

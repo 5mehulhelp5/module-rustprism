@@ -323,9 +323,9 @@ class Run
     /**
      * The copies a picture still needs: one job for every format without a good copy or a marker.
      *
-     * A picture that has its copy in the best format needs no stand-in: none is made. The one that
-     * is there is removed two waits after the best copy was written: after the first, pages do not
-     * name it any more (Locator::offered); after the second, no page the cache kept does.
+     * A picture that has its copy in the best format needs no stand-in: none is made. Pages do not
+     * name the one that is there any more (Locator::offered), and it is removed one wait after the
+     * best copy was written: by then no page the cache kept names it.
      *
      * @param string $picture
      * @param list<string> $formats
@@ -339,7 +339,7 @@ class Run
         $best = $this->standIn ? $this->locator->copyState($picture, Settings::FORMATS[0], $mtime) : null;
         foreach ($formats as $format) {
             if ($format === Settings::FIRST_FORMAT && ($best['kind'] ?? '') === 'copy') {
-                if ($best['changed'] <= $this->clock->now() - 2 * $this->settings->standInWait()
+                if ($best['changed'] <= $this->clock->now() - $this->settings->standInWait()
                     && $this->locator->drop($picture, $format)) {
                     $totals['replaced'] = ($totals['replaced'] ?? 0) + 1;
                 }

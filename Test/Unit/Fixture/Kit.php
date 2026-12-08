@@ -58,7 +58,7 @@ class Kit
         $this->sandbox = new Sandbox();
         $this->clock = new FixedClock(2_000_000.0);
         $this->locks = new MemoryLocks();
-        $this->locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings(), $this->clock);
+        $this->locator = new Locator(Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings());
         $this->walker = new Walker($this->sandbox->mediaFilesystem(), $this->locator, $this->clock);
         $this->binary = $binary ?? $this->sandbox->binary();
     }

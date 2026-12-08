@@ -94,7 +94,7 @@ class Settings
     }
 
     /**
-     * The seconds one step of retiring a stand-in copy takes.
+     * The seconds a stand-in copy stays on disk after the best copy was written.
      *
      * As long as the page cache may keep a page, and a day at least.
      *

@@ -11,7 +11,6 @@ use Storeframe\Rustprism\Model\Html\GalleryData;
 use Storeframe\Rustprism\Model\Html\ImgRewriter;
 use Storeframe\Rustprism\Model\Html\Preloads;
 use Storeframe\Rustprism\Model\Html\TagScanner;
-use Storeframe\Rustprism\Test\Unit\Fixture\FixedClock;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
@@ -27,15 +26,9 @@ class ImgRewriterTest extends TestCase
      */
     private Sandbox $sandbox;
 
-    /**
-     * @var FixedClock
-     */
-    private FixedClock $clock;
-
     protected function setUp(): void
     {
         $this->sandbox = new Sandbox();
-        $this->clock = new FixedClock();
     }
 
     protected function tearDown(): void
@@ -52,7 +45,7 @@ class ImgRewriterTest extends TestCase
     private function rewriter(array $settings = []): ImgRewriter
     {
         $files = $this->sandbox->mediaFilesystem();
-        $locator = new Locator(Shop::stores(), $files, Shop::settings($settings), $this->clock);
+        $locator = new Locator(Shop::stores(), $files, Shop::settings($settings));
         return new ImgRewriter(
             new TagScanner(),
             $locator,
@@ -110,7 +103,7 @@ class ImgRewriterTest extends TestCase
 
         $this->assertSame(
             $this->page(
-                '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif">' . self::WEBP_A . $a . '</picture>'
+                '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif">' . $a . '</picture>'
                 . '<picture data-rustprism><source type="image/webp" srcset="/media/optimized/wysiwyg/b.jpg.webp">' . $b . '</picture>'
                 . '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/wysiwyg/c.jpg.avif">' . $c . '</picture>'
             ),
@@ -211,22 +204,21 @@ class ImgRewriterTest extends TestCase
         $this->assertSame($page, $this->rewriter()->rewrite($page));
     }
 
-    public function testTheQuickFormatIsNotNamedAnyMoreADayAfterTheBestCopyWasWritten(): void
+    public function testTheQuickFormatIsNotNamedNextToTheBestCopy(): void
     {
         $settings = [Settings::XML_PATH_FORMATS => 'avif,webp'];
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
         $this->done('avif', 'wysiwyg/a.jpg');
         $page = $this->page('<img src="/media/wysiwyg/a.jpg"><img src="/media/wysiwyg/b.jpg">');
-        $avif = '<source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif">';
 
-        $this->clock->time = (float) time() + 3600;
-        $this->assertStringContainsString($avif . self::WEBP_A, $this->rewriter($settings)->rewrite($page), 'both at first');
+        $out = $this->rewriter($settings)->rewrite($page);
 
-        $this->clock->time = (float) time() + 86400 + 60;
-        $late = $this->rewriter($settings)->rewrite($page);
-        $this->assertStringContainsString($avif . '<img src="/media/wysiwyg/a.jpg">', $late);
-        $this->assertStringNotContainsString('a.jpg.webp', $late);
-        $this->assertStringContainsString('b.jpg.webp', $late, 'a picture without the best copy keeps its quick one');
+        $this->assertStringContainsString(
+            '<source type="image/avif" srcset="/media/optimized/wysiwyg/a.jpg.avif"><img src="/media/wysiwyg/a.jpg">',
+            $out
+        );
+        $this->assertStringNotContainsString('a.jpg.webp', $out);
+        $this->assertStringContainsString('b.jpg.webp', $out, 'a picture without the best copy keeps its quick one');
         $this->assertStringContainsString(
             'a.jpg.webp',
             $this->rewriter([Settings::XML_PATH_FORMATS => 'webp'])->rewrite($page),
@@ -237,13 +229,22 @@ class ImgRewriterTest extends TestCase
     public function testASrcsetIsMirroredPerFormat(): void
     {
         $this->done('webp', 'wysiwyg/a.jpg', 'wysiwyg/b.jpg');
-        $this->done('avif', 'wysiwyg/a.jpg');
-        $out = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp'])->rewrite(
-            $this->page('<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a.jpg 1x, /media/wysiwyg/b.jpg 2x">')
-        );
+        $page = $this->page('<img src="/media/wysiwyg/a.jpg" srcset="/media/wysiwyg/a.jpg 1x, /media/wysiwyg/b.jpg 2x">');
+        $out = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp'])->rewrite($page);
 
         $this->assertStringContainsString('<picture data-rustprism><source type="image/webp" srcset="', $out);
         $this->assertStringNotContainsString('image/avif', $out);
+
+        $this->done('avif', 'wysiwyg/a.jpg');
+        $this->assertSame(
+            $page,
+            $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp'])->rewrite($page),
+            'while only some of its pictures have the best copy, the tag stays as it is'
+        );
+        $this->done('avif', 'wysiwyg/b.jpg');
+        $late = $this->rewriter([Settings::XML_PATH_FORMATS => 'avif,webp'])->rewrite($page);
+        $this->assertStringContainsString('<picture data-rustprism><source type="image/avif" srcset="', $late);
+        $this->assertStringNotContainsString('image/webp', $late);
     }
 
     public function testASrcsetOrSizesThatLeavesADoubtLeavesTheTagAlone(): void
@@ -626,7 +627,7 @@ class ImgRewriterTest extends TestCase
                 . 'url("/media/wysiwyg/a.jpg")); color: red }'
                 . '.b{background:#fff url(/media/wysiwyg/b.png) no-repeat center !important'
                 . ';background-image:image-set(url("/media/optimized/wysiwyg/b.png.avif") type("image/avif"),'
-                . 'url("/media/optimized/wysiwyg/b.png.webp") type("image/webp"),url("/media/wysiwyg/b.png"))'
+                . 'url("/media/wysiwyg/b.png"))'
                 . ' !important}</style><img src="/static/x.png">'
             ),
             $out
@@ -735,14 +736,13 @@ class ImgRewriterTest extends TestCase
         $out = $on->rewrite($this->productPage($data));
 
         $this->assertStringContainsString('"thumb":"\/media\/catalog\/product\/cache\/h2\/a\/b\/ab.jpg#rp=w,7"', $out);
-        $this->assertStringContainsString('"img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg#rp=aw,7"', $out);
+        $this->assertStringContainsString('"img":"\/media\/catalog\/product\/cache\/h1\/a\/b\/ab.jpg#rp=a,7"', $out);
         $this->assertStringContainsString('"full":"\/media\/catalog\/product\/cache\/h3\/a\/b\/ab.jpg","caption"', $out);
         $this->assertStringContainsString('"caption":"a \"quoted\" name","isMain":true', $out, 'nothing else of the data changes');
         $this->assertSame(1, substr_count($out, GalleryData::PROBE));
         $this->assertStringContainsString(GalleryData::PROBE . '<script type="text/x-magento-init">', $out);
         $this->assertStringContainsString(
             '<picture data-rustprism><source type="image/avif" srcset="/media/optimized/catalog/product/cache/h1/a/b/ab.jpg.avif">'
-            . '<source type="image/webp" srcset="/media/optimized/catalog/product/cache/h1/a/b/ab.jpg.webp">'
             . '<img alt="main product photo" class="gallery-placeholder__image"',
             $out
         );

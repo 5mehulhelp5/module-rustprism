@@ -7,7 +7,6 @@ use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Copy\Locator;
-use Storeframe\Rustprism\Test\Unit\Fixture\FixedClock;
 use Storeframe\Rustprism\Test\Unit\Fixture\Sandbox;
 use Storeframe\Rustprism\Test\Unit\Fixture\Shop;
 
@@ -33,7 +32,7 @@ class LocatorTest extends TestCase
 
     private function locator(?StoreManagerInterface $stores = null): Locator
     {
-        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings(), new FixedClock());
+        return new Locator($stores ?? Shop::stores(), $this->sandbox->mediaFilesystem(), Shop::settings());
     }
 
     /**

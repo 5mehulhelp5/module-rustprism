@@ -170,7 +170,7 @@ class RunTest extends TestCase
         $this->assertSame(0, $run->execute()['done'], 'afterwards nothing is left to do');
     }
 
-    public function testTheQuickCopyIsRemovedTwoDaysAfterTheBestCopyAndNotMadeAgain(): void
+    public function testTheQuickCopyIsRemovedADayAfterTheBestCopyAndNotMadeAgain(): void
     {
         $this->kit->picture('wysiwyg/a.jpg');
         $this->kit->picture('wysiwyg/b.jpg');
@@ -180,11 +180,11 @@ class RunTest extends TestCase
         unlink($this->kit->copy('wysiwyg/b.jpg', 'avif'));
         $this->kit->writeCopy('wysiwyg/b.jpg', 'avif', '');
 
-        $this->kit->clock->time = (float) time() + 86400 + 60;
-        $this->assertArrayNotHasKey('replaced', $run->execute(), 'not after one day');
+        $this->kit->clock->time = (float) time() + 86400 - 600;
+        $this->assertArrayNotHasKey('replaced', $run->execute(), 'not before a day is over');
         $this->assertSame('copy', $this->kit->state('wysiwyg/a.jpg'));
 
-        $this->kit->clock->time = (float) time() + 2 * 86400 + 60;
+        $this->kit->clock->time = (float) time() + 86400 + 60;
         $late = $run->execute();
         $this->assertSame(1, $late['replaced']);
         $this->assertSame(['copy', 'none'], [$this->kit->state('wysiwyg/a.jpg', 'avif'), $this->kit->state('wysiwyg/a.jpg')]);

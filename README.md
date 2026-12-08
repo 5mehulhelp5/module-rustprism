@@ -14,7 +14,7 @@ and its own templates mark every product picture to load late, also the first on
    under `pub/media` into a folder of its own (`pub/media/optimized`). A small Rust program does the
    pixel work. Every copy that is smaller than its original is kept. Originals are never changed.
    Every picture gets a WebP copy first, because that is quick, and then its AVIF copy. The WebP
-   only stands in: two days after a picture has its AVIF copy, the WebP is removed.
+   only stands in: a day after a picture has its AVIF copy, the WebP is removed.
 2. **Offers the copies in storefront pages.** A picture that has a copy is wrapped in a `<picture>`
    element. The original stays the fallback, so a browser that cannot show the copy shows the
    picture as before. The product gallery of Magento gets the copies of its pictures as well.
@@ -104,9 +104,9 @@ times the processor time of a WebP, so the first pass over a large catalog takes
 background (measured: 46,000 pictures, 2.4 GB, in 8 hours 11 minutes on a four-core server where
 the job uses two cores). That is why the job makes a WebP copy of every picture first: the whole
 shop is lighter within the first hour or so. Then it adds the AVIF copies, and a page names each
-one as soon as it exists. The WebP only stands in. A day after a picture has its AVIF copy, pages
-stop naming the WebP; a day later the file is removed, so no page the cache kept still asks for
-it (a page cache set to keep pages longer than a day sets that wait instead). A browser that
+one as soon as it exists. The WebP only stands in. Once a picture has its AVIF copy, pages name
+that alone; a day later the WebP file is removed, so no page the cache kept still asks for it (a
+page cache set to keep pages longer than a day sets that wait instead). A browser that
 cannot show AVIF, a few percent of visitors on old versions, then gets the original picture. A
 picture whose AVIF copy would be larger than the original keeps its WebP. There is no format to
 choose. Clean the page cache after changing a setting of the five that begin with
