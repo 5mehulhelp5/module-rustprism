@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Storeframe\Rustprism\Console\Command;
 
+use Magento\Framework\Image\Adapter\AdapterInterface;
+use Magento\Framework\Image\Adapter\ConfigInterface;
 use Storeframe\Rustprism\Model\Binary;
 use Storeframe\Rustprism\Model\Copy\Run;
 use Storeframe\Rustprism\Model\Copy\Settings;
@@ -16,7 +18,8 @@ use Symfony\Component\Console\Output\OutputInterface;
 /**
  * bin/magento rustprism:status — the binary check, the settings, the pictures, copies and markers in
  * numbers (counted from the files in one walk of the media directory), the last run and whether resized
- * pictures are drawn by the program. Read-only.
+ * pictures are drawn by the program, with the configured image adapter named when it is not GD2.
+ * Read-only.
  * Exit code 1 when making copies is on and a check it needs fails, or the status cannot be read;
  * 0 otherwise, also while switched off.
  */
@@ -29,6 +32,7 @@ class Status extends Command
      * @param Walker $walker
      * @param Run $run
      * @param Gate $gate
+     * @param ConfigInterface $adapterConfig the configured image adapter, only named in the resize line
      */
     public function __construct(
         private readonly Readiness $readiness,
@@ -36,7 +40,8 @@ class Status extends Command
         private readonly Settings $settings,
         private readonly Walker $walker,
         private readonly Run $run,
-        private readonly Gate $gate
+        private readonly Gate $gate,
+        private readonly ConfigInterface $adapterConfig
     ) {
         parent::__construct();
     }
@@ -118,6 +123,9 @@ class Status extends Command
     /**
      * Whether resized pictures are drawn by the program, in words.
      *
+     * On a shop set to another image adapter than GD2 the line names it: that adapter draws what the
+     * program leaves.
+     *
      * @return string
      */
     private function resize(): string
@@ -126,9 +134,14 @@ class Status extends Command
             return 'OFF: Magento draws resized pictures (' . Gate::XML_PATH_ENABLED . ')';
         }
         $problem = $this->gate->problem();
-        return $problem !== null
-            ? 'NOT READY: Magento draws resized pictures: ' . $problem
-            : 'READY: the program draws resized JPEG and PNG pictures';
+        if ($problem !== null) {
+            return 'NOT READY: Magento draws resized pictures: ' . $problem;
+        }
+        $alias = (string) $this->adapterConfig->getAdapterAlias();
+        return 'READY: the program draws resized JPEG and PNG pictures'
+            . ($alias === AdapterInterface::ADAPTER_GD2
+                ? ''
+                : '; what it leaves is drawn by the configured adapter (' . $alias . ')');
     }
 
     /**

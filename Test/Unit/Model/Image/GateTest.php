@@ -5,15 +5,15 @@ namespace Storeframe\Rustprism\Test\Unit\Model\Image;
 
 use Magento\Framework\App\Config\ScopeConfigInterface;
 use Magento\Framework\Image;
-use Magento\Framework\Image\Adapter\ConfigInterface;
 use Magento\Framework\Interception\ConfigInterface as InterceptionConfig;
 use PHPUnit\Framework\TestCase;
 use Storeframe\Rustprism\Model\Image\Gate;
 use Storeframe\Rustprism\Model\Readiness;
 
 /**
- * When the program may draw resized pictures: the setting, where media files live, which adapter draws,
- * plugins on the image object and the binary, and how little is looked at while the setting is off.
+ * When the program may draw resized pictures: the setting, where media files live, plugins on the image
+ * object and the binary, how little is looked at while the setting is off, and that the configured
+ * image adapter is not asked for.
  */
 class GateTest extends TestCase
 {
@@ -39,11 +39,10 @@ class GateTest extends TestCase
 
     /**
      * @param bool $enabled
-     * @param string $adapterAlias
      * @param string[] $hooked the types the interception configuration knows plugins for
      * @return Gate
      */
-    private function gate(bool $enabled = true, string $adapterAlias = 'GD2', array $hooked = []): Gate
+    private function gate(bool $enabled = true, array $hooked = []): Gate
     {
         $scopeConfig = $this->createStub(ScopeConfigInterface::class);
         $scopeConfig->method('isSetFlag')->willReturnCallback(function ($path) use ($enabled): bool {
@@ -62,20 +61,15 @@ class GateTest extends TestCase
             $this->asked[] = 'binary';
             return $this->binaryProblem;
         });
-        $adapterConfig = $this->createStub(ConfigInterface::class);
-        $adapterConfig->method('getAdapterAlias')->willReturnCallback(function () use ($adapterAlias): string {
-            $this->asked[] = 'adapter';
-            return $adapterAlias;
-        });
         $interception = $this->createStub(InterceptionConfig::class);
         $interception->method('hasPlugins')->willReturnCallback(function ($type) use ($hooked): bool {
             $this->asked[] = 'plugins of ' . $type;
             return in_array($type, $hooked, true);
         });
-        return new Gate($scopeConfig, $readiness, $adapterConfig, $interception);
+        return new Gate($scopeConfig, $readiness, $interception);
     }
 
-    public function testReadyWhenSwitchedOnWithLocalFilesTheGdAdapterNoImagePluginAndAHealthyBinary(): void
+    public function testReadyWhenSwitchedOnWithLocalFilesNoImagePluginAndAHealthyBinary(): void
     {
         $gate = $this->gate();
 
@@ -83,8 +77,8 @@ class GateTest extends TestCase
         $this->assertNull($gate->problem());
         $this->assertTrue($gate->ready());
         $this->assertSame(
-            ['setting rustprism/resize/enabled', 'storage', 'adapter', 'plugins of ' . Image::class, 'binary'],
-            array_slice($this->asked, 0, 5),
+            ['setting rustprism/resize/enabled', 'storage', 'plugins of ' . Image::class, 'binary'],
+            array_slice($this->asked, 0, 4),
             'the binary, whose check costs the most, is asked last'
         );
     }
@@ -105,7 +99,6 @@ class GateTest extends TestCase
         $gate = new Gate(
             $scopeConfig,
             $this->createStub(Readiness::class),
-            $this->createStub(ConfigInterface::class),
             $this->createStub(InterceptionConfig::class)
         );
 
@@ -122,8 +115,8 @@ class GateTest extends TestCase
         $this->assertTrue($gate->ready());
 
         $this->assertSame(
-            ['setting rustprism/resize/enabled' => 3, 'storage' => 1, 'adapter' => 1,
-                'plugins of ' . Image::class => 1, 'binary' => 1],
+            ['setting rustprism/resize/enabled' => 3, 'storage' => 1, 'plugins of ' . Image::class => 1,
+                'binary' => 1],
             array_count_values($this->asked)
         );
     }
@@ -138,14 +131,20 @@ class GateTest extends TestCase
         $this->assertNotContains('binary', $this->asked);
     }
 
-    public function testAnotherImageAdapterMeansNotReady(): void
+    public function testTheConfiguredImageAdapterPlaysNoPart(): void
     {
-        $gate = $this->gate(adapterAlias: 'IMAGEMAGICK');
+        $constructor = (new \ReflectionClass(Gate::class))->getConstructor();
+        $types = array_map(
+            static fn (\ReflectionParameter $parameter): string => (string) $parameter->getType(),
+            $constructor->getParameters()
+        );
 
-        $this->assertSame('the configured image adapter is "IMAGEMAGICK", not GD2', $gate->adapterProblem());
-        $this->assertSame($gate->adapterProblem(), $gate->problem());
-        $this->assertFalse($gate->ready());
-        $this->assertNotContains('binary', $this->asked);
+        $this->assertSame(
+            [ScopeConfigInterface::class, Readiness::class, InterceptionConfig::class],
+            $types,
+            'the gate is given nothing that knows the image adapter'
+        );
+        $this->assertFalse(method_exists(Gate::class, 'adapterProblem'));
     }
 
     public function testAPluginOfAnyModuleOnTheImageObjectMeansNotReady(): void
